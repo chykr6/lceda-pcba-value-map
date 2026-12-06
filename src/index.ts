@@ -4,6 +4,7 @@ import { defaultOptions, renderSheet } from './render';
 
 const CHANNEL = 'pcba-value-map-v1';
 const FRAME_ID = 'pcba-value-map';
+const FALLBACK_TIMER = 'pcba-value-map-fallback';
 
 let channel: BroadcastChannel | null = null;
 let model: BoardModel | null = null;
@@ -11,7 +12,6 @@ let options: RenderOptions = defaultOptions();
 let overrides: Record<string, PartOverride> = {};
 let lastView: SheetView | null = null;
 let frameReady = false;
-let fallbackTimer = 0;
 
 export function activate(): void {}
 
@@ -43,11 +43,7 @@ export async function openValueMap(): Promise<void> {
 			await saveSvg();
 			return;
 		}
-		window.clearTimeout(fallbackTimer);
-		fallbackTimer = window.setTimeout(() => {
-			if (!frameReady)
-				void saveSvg();
-		}, 3000);
+		armFallbackTimer();
 		const summary = lastView?.summary;
 		eda.sys_ToastMessage.showMessage(
 			`已读取 ${board.components.length} 个元件（顶层 ${summary?.top ?? 0}，底层 ${summary?.bottom ?? 0}）`,
@@ -55,8 +51,26 @@ export async function openValueMap(): Promise<void> {
 		);
 	}
 	catch (error) {
+		clearFallbackTimer();
 		const message = error instanceof Error ? error.message : String(error);
 		eda.sys_Dialog.showInformationMessage(`生成失败：${message}`, '贴片元件值图');
+	}
+}
+
+function armFallbackTimer(): void {
+	clearFallbackTimer();
+	eda.sys_Timer.setTimeoutTimer(FALLBACK_TIMER, 3000, () => {
+		if (!frameReady)
+			void saveSvg();
+	}, null);
+}
+
+function clearFallbackTimer(): void {
+	try {
+		eda.sys_Timer.clearTimeoutTimer(FALLBACK_TIMER);
+	}
+	catch {
+		// 扩展环境没有 window.clearTimeout，统一走 sys_Timer。
 	}
 }
 
@@ -92,13 +106,13 @@ async function onFrameMessage(data: unknown): Promise<void> {
 	const message = data as Record<string, unknown>;
 	if (message.type === 'ready') {
 		frameReady = true;
-		window.clearTimeout(fallbackTimer);
+		clearFallbackTimer();
 		publish();
 		return;
 	}
 	if (message.type === 'options') {
 		frameReady = true;
-		window.clearTimeout(fallbackTimer);
+		clearFallbackTimer();
 		applyOptions(message.options);
 		publish();
 		return;

@@ -225,57 +225,71 @@ export function matchPads(local: LocalPad[], world: PadLike[]): Pair[] {
 }
 
 /**
- * 多边形源数据的 Y 轴和器件坐标相反。两种朝向都试一次，取能包住更多器件的那种。
+ * 把离散出的板框折线拟合进编辑器给出的官方 BBox。
+ * 源多边形可能是 SVG Y 向下，也可能单位不同；目标 BBox 与器件 getPrimitivesBBox 一致。
  */
-export function orientOutline(polyPaths: Pt[][], cartesianPaths: Pt[][], markers: Pt[]): Pt[][] {
-	const cart = cartesianPaths.filter(path => path.length >= 2);
-	const polys = polyPaths.filter(path => path.length >= 2);
-	if (polys.length === 0)
-		return cart;
-	const flipped = polys.map(path => path.map(p => ({ x: p.x, y: -p.y })));
-	const rawScore = containment(polys, cart, markers);
-	const flipScore = containment(flipped, cart, markers);
-	let chosen = polys;
-	if (flipScore > rawScore) {
-		chosen = flipped;
-	}
-	else if (flipScore === rawScore) {
-		chosen = closerToMarkers(flipped, polys, markers);
-	}
-	return [...chosen, ...cart];
-}
+export function fitPathsToBox(paths: Pt[][], target: BBox): Pt[][] {
+	const usable = paths.filter(path => path.length >= 2);
+	if (!usable.length)
+		return [];
 
-function containment(polys: Pt[][], cart: Pt[][], markers: Pt[]): number {
-	if (markers.length === 0)
-		return 0;
-	const box = pointsBBox([...polys.flat(), ...cart.flat()]);
-	if (!box)
-		return 0;
-	const margin = 80;
-	let count = 0;
-	for (const marker of markers) {
-		if (marker.x >= box.minX - margin && marker.x <= box.maxX + margin && marker.y >= box.minY - margin && marker.y <= box.maxY + margin) {
-			count++;
+	const variants: Pt[][][] = [
+		usable,
+		usable.map(path => path.map(p => ({ x: p.x, y: -p.y }))),
+		usable.map(path => path.map(p => ({ x: -p.x, y: p.y }))),
+		usable.map(path => path.map(p => ({ x: -p.x, y: -p.y }))),
+	];
+
+	let best: Pt[][] = [];
+	let bestErr = Infinity;
+	for (const variant of variants) {
+		const src = pointsBBox(variant.flat());
+		if (!src)
+			continue;
+		const mapped = mapBoxToBox(variant, src, target, false);
+		const mappedFlip = mapBoxToBox(variant, src, target, true);
+		for (const candidate of [mapped, mappedFlip]) {
+			const got = pointsBBox(candidate.flat());
+			if (!got)
+				continue;
+			const err = Math.abs(got.minX - target.minX)
+				+ Math.abs(got.minY - target.minY)
+				+ Math.abs(got.maxX - target.maxX)
+				+ Math.abs(got.maxY - target.maxY);
+			if (err < bestErr) {
+				bestErr = err;
+				best = candidate;
+			}
 		}
 	}
-	return count;
+	return best;
 }
 
-function closerToMarkers(preferred: Pt[][], other: Pt[][], markers: Pt[]): Pt[][] {
-	if (markers.length === 0)
-		return preferred;
-	const centroid = markers.reduce((acc, p) => ({ x: acc.x + p.x, y: acc.y + p.y }), { x: 0, y: 0 });
-	centroid.x /= markers.length;
-	centroid.y /= markers.length;
-	const distance = (paths: Pt[][]) => {
-		const box = pointsBBox(paths.flat());
-		if (!box)
-			return Infinity;
-		const cx = (box.minX + box.maxX) / 2;
-		const cy = (box.minY + box.maxY) / 2;
-		return Math.hypot(cx - centroid.x, cy - centroid.y);
+function mapBoxToBox(paths: Pt[][], src: BBox, dst: BBox, flipY: boolean): Pt[][] {
+	return paths.map(path => path.map(p => mapPointBetweenBoxes(p, src, dst, flipY)));
+}
+
+export function mapPointBetweenBoxes(point: Pt, src: BBox, dst: BBox, flipY = false): Pt {
+	const srcW = Math.max(1e-9, src.maxX - src.minX);
+	const srcH = Math.max(1e-9, src.maxY - src.minY);
+	const nx = (point.x - src.minX) / srcW;
+	const ny = (point.y - src.minY) / srcH;
+	return {
+		x: dst.minX + nx * (dst.maxX - dst.minX),
+		y: flipY ? dst.maxY - ny * (dst.maxY - dst.minY) : dst.minY + ny * (dst.maxY - dst.minY),
 	};
-	return distance(preferred) <= distance(other) ? preferred : other;
+}
+
+/** @deprecated 保留给旧测试；新逻辑用 fitPathsToBox */
+export function orientOutline(polyPaths: Pt[][], cartesianPaths: Pt[][], markers: Pt[]): Pt[][] {
+	const merged = [...polyPaths, ...cartesianPaths].filter(path => path.length >= 2);
+	const markerBox = pointsBBox(markers);
+	if (!merged.length)
+		return [];
+	if (!markerBox)
+		return merged;
+	const pad = Math.max(40, Math.max(markerBox.maxX - markerBox.minX, markerBox.maxY - markerBox.minY) * 0.08);
+	return fitPathsToBox(merged, expand(markerBox, pad));
 }
 
 /** 起点、终点和夹角（度，逆时针为正）采样成折线。坐标与器件相同，Y 向上。 */
