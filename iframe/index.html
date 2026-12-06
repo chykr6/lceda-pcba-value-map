@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="zh-Hans">
+	<head>
+		<meta charset="utf-8" />
+		<title>贴片元件值图</title>
+		<style>
+			* { box-sizing: border-box; }
+			html, body { margin: 0; height: 100%; }
+			body {
+				font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
+				color: #222;
+				background: #f2f2f2;
+				display: flex;
+				flex-direction: column;
+			}
+			.toolbar {
+				display: flex;
+				flex-wrap: wrap;
+				gap: 8px 12px;
+				align-items: center;
+				padding: 8px 12px;
+				background: #fff;
+				border-bottom: 1px solid #ddd;
+			}
+			.toolbar label { display: flex; align-items: center; gap: 4px; font-size: 12px; }
+			select, input[type="number"], textarea, button {
+				font: inherit;
+				font-size: 12px;
+			}
+			select, input[type="search"], input[type="number"] {
+				border: 1px solid #ccc;
+				border-radius: 4px;
+				padding: 3px 6px;
+				background: #fff;
+			}
+			button {
+				border: 1px solid #ccc;
+				background: #fff;
+				border-radius: 4px;
+				padding: 4px 10px;
+				cursor: pointer;
+			}
+			button.primary { background: #d40000; color: #fff; border-color: #d40000; }
+			button:disabled { opacity: 0.5; cursor: default; }
+			.status { margin-left: auto; font-size: 12px; color: #555; }
+			.main { flex: 1; display: flex; min-height: 0; }
+			.side {
+				width: 280px;
+				background: #fff;
+				border-right: 1px solid #ddd;
+				display: flex;
+				flex-direction: column;
+				min-height: 0;
+			}
+			.side input[type="search"] { margin: 8px; }
+			.list { flex: 1; overflow: auto; }
+			.row {
+				display: grid;
+				grid-template-columns: 64px 1fr auto;
+				gap: 6px;
+				padding: 6px 10px;
+				border-bottom: 1px solid #f0f0f0;
+				cursor: pointer;
+				font-size: 12px;
+			}
+			.row:hover { background: #fafafa; }
+			.row.on { background: #fff4f4; }
+			.row .ref { font-weight: 700; }
+			.row .val { color: #d40000; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+			.row .flag { color: #888; }
+			.editor { border-top: 1px solid #ddd; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+			.editor textarea { width: 100%; min-height: 64px; resize: vertical; }
+			.editor .actions { display: flex; gap: 6px; }
+			.sheet { flex: 1; overflow: auto; padding: 16px; }
+			.sheet svg { background: #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.12); max-width: none; }
+			.hint { font-size: 12px; color: #777; padding: 0 8px 8px; }
+			.empty { padding: 16px; color: #777; font-size: 13px; }
+		</style>
+	</head>
+	<body>
+		<div class="toolbar">
+			<label>面
+				<select id="side">
+					<option value="top">顶层</option>
+					<option value="bottom">底层</option>
+					<option value="both">双面</option>
+				</select>
+			</label>
+			<label>文字
+				<select id="mode">
+					<option value="production">生产取值</option>
+					<option value="value">值 Value</option>
+					<option value="name">名称</option>
+					<option value="mpn">厂家型号</option>
+					<option value="supplier">供应商编号</option>
+					<option value="footprint">封装</option>
+				</select>
+			</label>
+			<label><input id="markDnp" type="checkbox" checked /> 不贴装打叉</label>
+			<label><input id="appendRating" type="checkbox" checked /> 附上耐压</label>
+			<label><input id="showNote" type="checkbox" checked /> 短备注</label>
+			<label><input id="showDesignator" type="checkbox" /> 角落位号</label>
+			<label>最小字号 <input id="minFont" type="number" min="8" max="18" value="11" style="width: 52px" /></label>
+			<button id="svgBtn" class="primary" type="button">导出 SVG</button>
+			<button id="pngBtn" type="button">导出 PNG</button>
+			<button id="resetBtn" type="button">清除手工修改</button>
+			<div class="status" id="status">正在读取 PCB…</div>
+		</div>
+		<div class="main">
+			<aside class="side">
+				<input id="search" type="search" placeholder="搜位号或值" />
+				<div class="list" id="list"></div>
+				<div class="editor" id="editor" hidden>
+					<div id="editorTitle" style="font-size: 12px; font-weight: 700;"></div>
+					<textarea id="editorText"></textarea>
+					<label style="font-size: 12px;"><input id="editorDnp" type="checkbox" /> 这一颗打叉（不贴）</label>
+					<div class="actions">
+						<button id="savePart" class="primary" type="button">写回这颗</button>
+						<button id="clearPart" type="button">恢复自动</button>
+					</div>
+				</div>
+				<div class="hint">点图上的框或左侧列表，改掉自动文字。改动能记在这台电脑上。</div>
+			</aside>
+			<div class="sheet" id="sheet"><div class="empty">正在生成图纸…</div></div>
+		</div>
+		<script>
+			const CHANNEL = 'pcba-value-map-v1';
+			const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(CHANNEL);
+			const sheet = document.getElementById('sheet');
+			const list = document.getElementById('list');
+			const status = document.getElementById('status');
+			const editor = document.getElementById('editor');
+			const editorTitle = document.getElementById('editorTitle');
+			const editorText = document.getElementById('editorText');
+			const editorDnp = document.getElementById('editorDnp');
+			let view = null;
+			let selected = '';
+			let saveTimer = 0;
+
+			function optionValue() {
+				return {
+					side: document.getElementById('side').value,
+					mode: document.getElementById('mode').value,
+					markDnp: document.getElementById('markDnp').checked,
+					appendRating: document.getElementById('appendRating').checked,
+					showNote: document.getElementById('showNote').checked,
+					showDesignator: document.getElementById('showDesignator').checked,
+					minFont: Number(document.getElementById('minFont').value) || 11,
+				};
+			}
+
+			function post(message) {
+				channel?.postMessage(message);
+			}
+
+			function applyView(packet) {
+				if (!packet || packet.type !== 'view' || !packet.view)
+					return;
+				view = packet.view;
+				if (packet.options)
+					fillOptions(packet.options);
+				sheet.innerHTML = view.svg;
+				const summary = view.summary || {};
+				const other = summary.top && summary.bottom
+					? `顶层 ${summary.top}，底层 ${summary.bottom}`
+					: '';
+				status.textContent = `显示 ${summary.shown || 0} 个，打叉 ${summary.dnp || 0}，缺值 ${summary.missing || 0}${other ? '。' + other : ''}`;
+				renderList();
+				const svg = sheet.querySelector('svg');
+				if (svg) {
+					svg.addEventListener('click', (event) => {
+						const node = event.target && event.target.closest ? event.target.closest('[data-id]') : null;
+						if (node)
+							select(node.getAttribute('data-id'));
+					});
+				}
+				if (selected && !(view.parts || []).some((part) => part.id === selected))
+					select('');
+				else if (selected)
+					markRow();
+			}
+
+			function fillOptions(options) {
+				const writing = document.activeElement && document.activeElement.closest && document.activeElement.closest('.toolbar');
+				if (writing)
+					return;
+				document.getElementById('side').value = options.side;
+				document.getElementById('mode').value = options.mode;
+				document.getElementById('markDnp').checked = !!options.markDnp;
+				document.getElementById('appendRating').checked = !!options.appendRating;
+				document.getElementById('showNote').checked = !!options.showNote;
+				document.getElementById('showDesignator').checked = !!options.showDesignator;
+				document.getElementById('minFont').value = options.minFont;
+			}
+
+			function renderList() {
+				const q = document.getElementById('search').value.trim().toLowerCase();
+				list.replaceChildren();
+				const parts = (view && view.parts) || [];
+				for (const part of parts) {
+					const hay = `${part.designator} ${part.text}`.toLowerCase();
+					if (q && !hay.includes(q))
+						continue;
+					const row = document.createElement('div');
+					row.className = 'row' + (part.id === selected ? ' on' : '');
+					row.dataset.id = part.id;
+					const ref = document.createElement('div');
+					ref.className = 'ref';
+					ref.textContent = part.designator || '—';
+					const val = document.createElement('div');
+					val.className = 'val';
+					val.textContent = (part.text || '').replace(/\n/g, ' ');
+					const flag = document.createElement('div');
+					flag.className = 'flag';
+					flag.textContent = part.dnp ? '叉' : (part.missing ? '缺' : (part.layer === 2 ? '底' : ''));
+					row.append(ref, val, flag);
+					row.addEventListener('click', () => select(part.id));
+					list.append(row);
+				}
+				if (!list.childElementCount) {
+					const empty = document.createElement('div');
+					empty.className = 'empty';
+					empty.textContent = parts.length ? '没有匹配的元件' : '没有元件';
+					list.append(empty);
+				}
+			}
+
+			function select(id) {
+				selected = id || '';
+				markRow();
+				const part = ((view && view.parts) || []).find((item) => item.id === selected);
+				if (!part) {
+					editor.hidden = true;
+					return;
+				}
+				editor.hidden = false;
+				editorTitle.textContent = part.designator || part.id;
+				if (document.activeElement !== editorText)
+					editorText.value = part.text || '';
+				editorDnp.checked = !!part.dnp;
+				highlight(selected);
+			}
+
+			function markRow() {
+				for (const row of list.querySelectorAll('.row'))
+					row.classList.toggle('on', row.dataset.id === selected);
+			}
+
+			function highlight(id) {
+				const nodes = sheet.querySelectorAll('[data-id]');
+				for (const node of nodes) {
+					const rect = node.querySelector('rect');
+					if (!rect)
+						continue;
+					const on = node.getAttribute('data-id') === id;
+					rect.setAttribute('stroke', on ? '#d40000' : '#222');
+					rect.setAttribute('stroke-width', on ? '2.4' : '1');
+				}
+			}
+
+			function sendOptions() {
+				post({ type: 'options', options: optionValue() });
+			}
+
+			for (const id of ['side', 'mode', 'markDnp', 'appendRating', 'showNote', 'showDesignator', 'minFont']) {
+				document.getElementById(id).addEventListener('change', sendOptions);
+			}
+			document.getElementById('search').addEventListener('input', renderList);
+			document.getElementById('savePart').addEventListener('click', () => {
+				if (!selected)
+					return;
+				post({
+					type: 'override',
+					id: selected,
+					text: editorText.value,
+					dnp: editorDnp.checked,
+				});
+			});
+			document.getElementById('clearPart').addEventListener('click', () => {
+				if (!selected)
+					return;
+				post({ type: 'override', id: selected, clear: true });
+			});
+			document.getElementById('resetBtn').addEventListener('click', () => post({ type: 'reset' }));
+			document.getElementById('svgBtn').addEventListener('click', () => exportSheet('svg'));
+			document.getElementById('pngBtn').addEventListener('click', () => exportSheet('png'));
+
+			function exportSheet(kind) {
+				if (!view)
+					return;
+				const filename = `${view.filename}.${kind}`;
+				if (kind === 'svg') {
+					post({ type: 'export', kind, filename, textBody: view.svg, mime: 'image/svg+xml' });
+					armLocalDownload(() => downloadBlob(new Blob([view.svg], { type: 'image/svg+xml' }), filename));
+					return;
+				}
+				rasterize(view.svg, view.width, view.height).then((b64) => {
+					post({ type: 'export', kind: 'png', filename, b64, mime: 'image/png' });
+					armLocalDownload(() => downloadBlob(b64ToBlob(b64, 'image/png'), filename));
+				}).catch((error) => {
+					status.textContent = `PNG 失败：${error.message || error}`;
+				});
+			}
+
+			function armLocalDownload(fn) {
+				window.clearTimeout(saveTimer);
+				saveTimer = window.setTimeout(fn, 1200);
+			}
+
+			function rasterize(svg, width, height) {
+				return new Promise((resolve, reject) => {
+					const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+					const url = URL.createObjectURL(blob);
+					const image = new Image();
+					image.onload = () => {
+						const scale = 2;
+						const canvas = document.createElement('canvas');
+						canvas.width = Math.max(1, Math.round(width * scale));
+						canvas.height = Math.max(1, Math.round(height * scale));
+						const ctx = canvas.getContext('2d');
+						ctx.fillStyle = '#fff';
+						ctx.fillRect(0, 0, canvas.width, canvas.height);
+						ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+						URL.revokeObjectURL(url);
+						const data = canvas.toDataURL('image/png');
+						resolve(data.split(',')[1] || '');
+					};
+					image.onerror = () => {
+						URL.revokeObjectURL(url);
+						reject(new Error('图片绘制失败'));
+					};
+					image.src = url;
+				});
+			}
+
+			function downloadBlob(blob, filename) {
+				const link = document.createElement('a');
+				link.href = URL.createObjectURL(blob);
+				link.download = filename;
+				link.click();
+				setTimeout(() => URL.revokeObjectURL(link.href), 1500);
+			}
+
+			function b64ToBlob(b64, mime) {
+				const binary = atob(b64);
+				const bytes = new Uint8Array(binary.length);
+				for (let i = 0; i < binary.length; i++)
+					bytes[i] = binary.charCodeAt(i);
+				return new Blob([bytes], { type: mime });
+			}
+
+			function readCache() {
+				try {
+					const text = localStorage.getItem('pcba-value-map-view');
+					if (text)
+						applyView(JSON.parse(text));
+				}
+				catch { /* 缓存不可用时等通道消息 */ }
+			}
+
+			if (channel) {
+				channel.onmessage = (event) => {
+					const data = event.data || {};
+					if (data.type === 'view')
+						applyView(data);
+					if (data.type === 'saved') {
+						window.clearTimeout(saveTimer);
+						status.textContent = '已弹出保存窗口';
+					}
+					if (data.type === 'save-failed')
+						window.clearTimeout(saveTimer);
+				};
+			}
+			readCache();
+			post({ type: 'ready' });
+		</script>
+	</body>
+</html>
