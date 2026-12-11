@@ -81,7 +81,10 @@ export function isElectrical(value: string): boolean {
 		|| /^\d+(?:\.\d+)?[pnuµμm]?[FfHh](?:\d+(?:\.\d+)?V)?$/.test(text);
 }
 
-export function pick(other: Record<string, string>, keys: string[]): string {
+export const VALUE_FIELD_KEYS = ['Value', '值', 'value', 'VAL'] as const;
+export const RATING_FIELD_KEYS = ['耐压', '电压', 'Voltage', '规格', 'Rating', 'Description', '描述'] as const;
+
+export function pick(other: Record<string, string>, keys: readonly string[]): string {
 	const map = new Map<string, string>();
 	for (const [key, value] of Object.entries(other))
 		map.set(key.toLowerCase(), value.trim());
@@ -94,17 +97,23 @@ export function pick(other: Record<string, string>, keys: string[]): string {
 }
 
 function findRating(chunks: string[]): string {
+	return collectRatings(chunks)[0] ?? '';
+}
+
+/** 识别电压、功率、电流。容差不算额定参数，避免 ±1% 把同值电阻拆开。 */
+export function collectRatings(chunks: string[]): string[] {
 	const blob = chunks.filter(Boolean).join(' ');
-	const voltage = blob.match(/(\d+(?:\.\d+)?)\s*V(?![A-Za-z])/);
-	if (voltage)
-		return `${stripZeros(voltage[1])}V`;
-	const watt = blob.match(/(\d+(?:\.\d+)?|\d+\/\d+)\s*W(?![A-Za-z])/);
-	if (watt)
-		return `${watt[1]}W`;
-	const amp = blob.match(/(\d+(?:\.\d+)?)\s*A(?![A-Za-z])/);
-	if (amp)
-		return `${stripZeros(amp[1])}A`;
-	return '';
+	const out: string[] = [];
+	const voltage = blob.match(/(\d+(?:\.\d+)?)\s*V(?![a-z])/i);
+	if (voltage?.[1])
+		out.push(`${stripZeros(voltage[1])}V`);
+	const watt = blob.match(/(\d+(?:\.\d+)?|\d+\/\d+)\s*W(?![a-z])/i);
+	if (watt?.[1])
+		out.push(watt[1].includes('/') ? `${watt[1]}W` : `${stripZeros(watt[1])}W`);
+	const amp = blob.match(/(\d+(?:\.\d+)?)\s*A(?![a-z])/i);
+	if (amp?.[1])
+		out.push(`${stripZeros(amp[1])}A`);
+	return out;
 }
 
 function specific(candidates: string[]): string {
@@ -124,7 +133,7 @@ function electricalText(value: string): string {
 }
 
 export function buildLabel(source: LabelSource, mode: LabelMode, appendRating: boolean, showNote: boolean): { text: string; missing: boolean } {
-	const value = pick(source.other, ['Value', '值', 'value', 'VAL']);
+	const value = pick(source.other, VALUE_FIELD_KEYS);
 	let primary = '';
 
 	if (mode === 'production') {
@@ -135,7 +144,7 @@ export function buildLabel(source: LabelSource, mode: LabelMode, appendRating: b
 				const rating = findRating([
 					value,
 					source.name,
-					pick(source.other, ['耐压', '电压', 'Voltage', '规格', 'Rating', 'Description', '描述']),
+					pick(source.other, RATING_FIELD_KEYS),
 				]);
 				if (rating && !primary.includes(rating))
 					primary = `${primary} ${rating}`;

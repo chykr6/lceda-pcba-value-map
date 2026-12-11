@@ -1,4 +1,4 @@
-import type { LabelMode, PartOverride, RenderOptions, SheetView, Side } from './model';
+import type { LabelMode, PartOverride, QuarterTurn, RenderOptions, SheetView, Side } from './model';
 
 /** 扩展私有 MessageBus RPC 主题。主线程注册，IFrame 调用。 */
 export const RPC_TOPIC = 'pcba-value-map.rpc';
@@ -14,6 +14,8 @@ export type ClientRequest
 		| SessionRequest<{ op: 'clearOverride'; id: string }>
 		| SessionRequest<{ op: 'resetOverrides' }>
 		| SessionRequest<{ op: 'retrySaveOverrides' }>
+		| SessionRequest<{ op: 'setPlaced'; ids: string[]; placed: boolean }>
+		| SessionRequest<{ op: 'retrySavePlaced' }>
 		| SessionRequest<{ op: 'export'; kind: 'svg' | 'png'; filename?: string; b64?: string }>;
 
 export type RpcErrorCode
@@ -32,6 +34,8 @@ export interface RpcOk {
 	sessionGeneration: number;
 	/** 手工修改是否已写入 sys_Storage；导出不走此字段。 */
 	overridesSaved: boolean;
+	/** 贴片进度是否已写入 sys_Storage。 */
+	placedSaved: boolean;
 	exportResult?: {
 		kind: 'svg' | 'png';
 		filename: string;
@@ -50,6 +54,8 @@ export interface RpcErr {
 	boardKey?: string;
 	boardName?: string;
 	overridesSaved?: boolean;
+	placedSaved?: boolean;
+	failedOp?: 'overrides' | 'placed' | 'export';
 }
 
 export type RpcReply = RpcOk | RpcErr;
@@ -98,6 +104,10 @@ export function parseClientRequest(raw: unknown): ClientRequest {
 		return { op: 'resetOverrides', sessionGeneration };
 	if (op === 'retrySaveOverrides')
 		return { op: 'retrySaveOverrides', sessionGeneration };
+	if (op === 'setPlaced')
+		return { op: 'setPlaced', sessionGeneration, ids: parseIdList(message.ids), placed: requiredBoolean(message.placed, 'setPlaced.placed') };
+	if (op === 'retrySavePlaced')
+		return { op: 'retrySavePlaced', sessionGeneration };
 	if (op === 'export') {
 		const kind = message.kind;
 		if (kind !== 'svg' && kind !== 'png')
@@ -165,7 +175,59 @@ function parseOptionsPatch(value: unknown): Partial<RenderOptions> {
 			throw invalid('options.minFont 必须是有限数字');
 		next.minFont = Math.min(18, Math.max(8, patch.minFont));
 	}
+	if ('mirrorBottom' in patch) {
+		if (typeof patch.mirrorBottom !== 'boolean')
+			throw invalid('options.mirrorBottom 必须是布尔值');
+		next.mirrorBottom = patch.mirrorBottom;
+	}
+	if ('rotation' in patch) {
+		if (!isQuarterTurn(patch.rotation))
+			throw invalid('options.rotation 必须是 0、90、180 或 270');
+		next.rotation = patch.rotation;
+	}
+	if ('hiddenPrefixes' in patch)
+		next.hiddenPrefixes = parsePrefixes(patch.hiddenPrefixes);
 	return next;
+}
+
+function isQuarterTurn(value: unknown): value is QuarterTurn {
+	return value === 0 || value === 90 || value === 180 || value === 270;
+}
+
+function parsePrefixes(value: unknown): string[] {
+	if (!Array.isArray(value))
+		throw invalid('options.hiddenPrefixes 必须是字符串数组');
+	const prefixes: string[] = [];
+	for (const item of value) {
+		if (typeof item !== 'string' || !/^[a-z]+$/i.test(item))
+			throw invalid('options.hiddenPrefixes 的每一项必须是位号字母前缀');
+		const prefix = item.toUpperCase();
+		if (!prefixes.includes(prefix))
+			prefixes.push(prefix);
+	}
+	return prefixes;
+}
+
+function parseIdList(value: unknown): string[] {
+	if (!Array.isArray(value) || value.length === 0)
+		throw invalid('setPlaced.ids 必须是非空数组');
+	const ids: string[] = [];
+	const seen = new Set<string>();
+	for (const item of value) {
+		if (typeof item !== 'string' || !item)
+			throw invalid('setPlaced.ids 必须是非空字符串');
+		if (seen.has(item))
+			throw invalid(`setPlaced.ids 重复：${item}`);
+		seen.add(item);
+		ids.push(item);
+	}
+	return ids;
+}
+
+function requiredBoolean(value: unknown, field: string): boolean {
+	if (typeof value !== 'boolean')
+		throw invalid(`${field} 必须是布尔值`);
+	return value;
 }
 
 export function parseOverrides(value: unknown): Record<string, PartOverride> {

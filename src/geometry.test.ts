@@ -214,6 +214,9 @@ assert.deepEqual(preferBody({ minX: 200, minY: 200, maxX: 260, maxY: 240 }, { mi
 		appendRating: false,
 		showNote: false,
 		minFont: 11,
+		mirrorBottom: true,
+		rotation: 0 as const,
+		hiddenPrefixes: [],
 	};
 	const sheet = renderSheet(board, opts, {});
 	assert.match(sheet.svg, /底层（从背面看，已左右翻转）/);

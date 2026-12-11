@@ -1,5 +1,9 @@
-import type { BBox, BoardModel, ComponentModel, PartOverride, PartView, Pt, RenderOptions, SheetView, Side } from './model';
+import type { BBox, BoardModel, ComponentModel, PartOverride, PartView, Pt, QuarterTurn, RenderOptions, SheetView } from './model';
+import type { ViewPose } from './view-transform';
+import { compareDesignator, hiddenByPrefixes } from './filter';
+import { buildValueGroups, componentIdentity, effectiveDnp, isManual, placementProgress } from './group';
 import { buildLabel } from './label';
+import { poseComponent, posePoint } from './view-transform';
 
 const PAGE_W = 1480;
 const MARGIN = 40;
@@ -9,7 +13,7 @@ interface Placed {
 	comp: ComponentModel;
 	text: string;
 	missing: boolean;
-	dnp: boolean;
+	showCross: boolean;
 	x: number;
 	y: number;
 	w: number;
@@ -38,24 +42,40 @@ export function defaultOptions(): RenderOptions {
 		appendRating: true,
 		showNote: true,
 		minFont: 11,
+		mirrorBottom: true,
+		rotation: 0,
+		hiddenPrefixes: [],
 	};
 }
+
+/** 第一块面板在 SVG 里的纵向偏移。点击区域测试要和它一致。 */
+export const FIRST_PANEL_OFFSET = 34;
 
 export function fileStem(name: string): string {
 	const stem = name.replace(/[\\/:*?"<>|]/g, '_').trim() || 'PCB';
 	return `${stem}_贴片元件值`;
 }
 
-export function renderSheet(board: BoardModel, options: RenderOptions, overrides: Record<string, PartOverride>): SheetView {
+export function renderSheet(
+	board: BoardModel,
+	options: RenderOptions,
+	overrides: Record<string, PartOverride>,
+	placedIds: ReadonlySet<string> = new Set(),
+): SheetView {
 	const top = board.components.filter(comp => comp.layer !== 2).length;
 	const bottom = board.components.length - top;
-	const panels = panelsFor(board, options.side);
+	const parts = board.components.map(comp => describePart(comp, options, overrides, placedIds));
+	parts.sort((a, b) => compareDesignator(a.designator, b.designator));
+	const groups = buildValueGroups(parts);
+	const progress = placementProgress(parts);
+	const drawn = parts.filter(part => part.onSheet);
+	const shown = drawn.length;
+	const dnpCount = drawn.filter(part => part.dnp).length;
+	const missing = drawn.filter(part => part.missing).length;
+	const partById = new Map(parts.map(part => [part.id, part]));
+	const panels = panelsFor(board, options);
 	const chunks: string[] = [];
-	const parts: PartView[] = [];
-	let cursor = 34;
-	let shown = 0;
-	let dnpCount = 0;
-	let missing = 0;
+	let cursor = FIRST_PANEL_OFFSET;
 
 	if (panels.length === 0) {
 		const svg = emptySvg(board.name, '这块板没有可绘制的元件或板框');
@@ -64,28 +84,23 @@ export function renderSheet(board: BoardModel, options: RenderOptions, overrides
 			width: PAGE_W,
 			height: 160,
 			parts,
-			summary: { shown: 0, dnp: 0, missing: 0, top, bottom },
+			summary: { shown, dnp: dnpCount, missing, top, bottom },
 			filename: fileStem(board.name),
+			groups,
+			progress,
 		};
 	}
 
 	for (const panel of panels) {
-		const built = layoutPanel(panel, options, overrides);
+		const built = layoutPanel(panel, options, partById);
 		chunks.push(shiftSvg(built.body, cursor));
 		cursor += built.height;
-		for (const part of built.parts) {
-			parts.push(part);
-			shown++;
-			if (part.dnp)
-				dnpCount++;
-			if (part.missing)
-				missing++;
-		}
 	}
 
 	const height = cursor + 28;
 	const title = `${esc(board.name)}  贴片元件值图`;
-	const footer = `红字是元件值或型号，不是位号。打叉 = 不贴装。共 ${shown} 个，打叉 ${dnpCount} 个，缺值 ${missing} 个。`;
+	const cross = options.markDnp ? '不贴装的器件已打叉。' : '当前未绘制不贴装打叉。';
+	const footer = `红字是元件值或型号，不是位号。${cross}本页 ${shown} 个，不贴装 ${dnpCount} 个，缺值 ${missing} 个。`;
 	const svg = [
 		`<svg xmlns="http://www.w3.org/2000/svg" width="${PAGE_W}" height="${height}" viewBox="0 0 ${PAGE_W} ${height}">`,
 		`<rect width="100%" height="100%" fill="#ffffff"/>`,
@@ -95,7 +110,6 @@ export function renderSheet(board: BoardModel, options: RenderOptions, overrides
 		`</svg>`,
 	].join('');
 
-	parts.sort(compareDesignator);
 	return {
 		svg,
 		width: PAGE_W,
@@ -103,50 +117,67 @@ export function renderSheet(board: BoardModel, options: RenderOptions, overrides
 		parts,
 		summary: { shown, dnp: dnpCount, missing, top, bottom },
 		filename: fileStem(board.name),
+		groups,
+		progress,
 	};
 }
 
-function panelsFor(board: BoardModel, side: Side): Panel[] {
-	const sides: Array<'top' | 'bottom'> = side === 'both' ? ['top', 'bottom'] : [side];
+function describePart(
+	comp: ComponentModel,
+	options: RenderOptions,
+	overrides: Record<string, PartOverride>,
+	placedIds: ReadonlySet<string>,
+): PartView {
+	const override = overrides[comp.id];
+	const built = buildLabel(comp, options.mode, options.appendRating, options.showNote);
+	const identity = componentIdentity(comp);
+	const hidden = hiddenByPrefixes(comp.designator, options.hiddenPrefixes);
+	const onSide = options.side === 'both' || (options.side === 'bottom' ? comp.layer === 2 : comp.layer !== 2);
+	return {
+		id: comp.id,
+		designator: comp.designator,
+		text: override && typeof override.text === 'string' ? override.text : built.text,
+		dnp: effectiveDnp(comp.dnp, override),
+		layer: comp.layer,
+		missing: identity.kind === 'missing',
+		groupKey: identity.key,
+		groupLabel: identity.label,
+		batchable: identity.batchable,
+		manual: isManual(override),
+		hidden,
+		onSheet: onSide && !hidden,
+		placed: placedIds.has(comp.id),
+	};
+}
+
+function panelsFor(board: BoardModel, options: RenderOptions): Panel[] {
+	const sides: Array<'top' | 'bottom'> = options.side === 'both' ? ['top', 'bottom'] : [options.side];
 	return sides.map((one) => {
-		const comps = board.components.filter(comp => one === 'bottom' ? comp.layer === 2 : comp.layer !== 2);
-		const mirror = one === 'bottom';
+		const comps = board.components.filter((comp) => {
+			const onSide = one === 'bottom' ? comp.layer === 2 : comp.layer !== 2;
+			return onSide && !hiddenByPrefixes(comp.designator, options.hiddenPrefixes);
+		});
+		const pose: ViewPose = {
+			mirrorX: one === 'bottom' && options.mirrorBottom,
+			rotation: options.rotation,
+		};
+		const box = contentBounds(board.paths, comps);
 		return {
-			title: one === 'bottom' ? '底层（从背面看，已左右翻转）' : '顶层',
-			paths: mirror ? mirrorPaths(board.paths, comps) : board.paths,
-			comps: mirror ? mirrorComps(comps, board.paths) : comps,
+			title: panelTitle(one, pose.mirrorX, options.rotation),
+			paths: box ? board.paths.map(path => path.map(point => posePoint(point, box, pose))) : board.paths,
+			comps: box ? comps.map(comp => poseComponent(comp, box, pose)) : comps,
 		};
 	});
 }
 
-function mirrorPaths(paths: Pt[][], comps: ComponentModel[]): Pt[][] {
-	const flip = flipXOf(paths, comps);
-	return paths.map(path => path.map(p => ({ x: flip(p.x), y: p.y })));
+function panelTitle(side: 'top' | 'bottom', mirror: boolean, rotation: QuarterTurn): string {
+	const base = side === 'top'
+		? '顶层'
+		: mirror ? '底层（从背面看，已左右翻转）' : '底层（未镜像）';
+	return rotation === 0 ? base : `${base} · 旋转 ${rotation}°`;
 }
 
-function mirrorComps(comps: ComponentModel[], paths: Pt[][]): ComponentModel[] {
-	const flip = flipXOf(paths, comps);
-	return comps.map(comp => ({
-		...comp,
-		x: flip(comp.x),
-		bbox: {
-			minX: flip(comp.bbox.maxX),
-			maxX: flip(comp.bbox.minX),
-			minY: comp.bbox.minY,
-			maxY: comp.bbox.maxY,
-		},
-	}));
-}
-
-function flipXOf(paths: Pt[][], comps: ComponentModel[]): (x: number) => number {
-	const box = contentBox(paths, comps);
-	if (!box)
-		return x => x;
-	const sum = box.minX + box.maxX;
-	return x => sum - x;
-}
-
-function contentBox(paths: Pt[][], comps: ComponentModel[]): BBox | null {
+export function contentBounds(paths: Pt[][], comps: Array<{ bbox: BBox }>): BBox | null {
 	let minX = Infinity;
 	let minY = Infinity;
 	let maxX = -Infinity;
@@ -170,29 +201,20 @@ function contentBox(paths: Pt[][], comps: ComponentModel[]): BBox | null {
 	return { minX, minY, maxX, maxY };
 }
 
-function layoutPanel(panel: Panel, options: RenderOptions, overrides: Record<string, PartOverride>): { body: string; height: number; parts: PartView[] } {
-	const box = contentBox(panel.paths, panel.comps);
+function layoutPanel(panel: Panel, options: RenderOptions, partById: Map<string, PartView>): { body: string; height: number } {
+	const box = contentBounds(panel.paths, panel.comps);
 	if (!box) {
 		return {
 			body: `<text x="${MARGIN}" y="36" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="13" fill="#666">${esc(panel.title)}：这一面没有元件</text>`,
 			height: 56,
-			parts: [],
 		};
 	}
-	const milW = Math.max(1, box.maxX - box.minX + 40);
+	const frame = screenFrame(box);
 	const milH = Math.max(1, box.maxY - box.minY + 40);
-	const minX = box.minX - 20;
-	const maxY = box.maxY + 20;
-	let scale = (PAGE_W - MARGIN * 2) / milW;
-	if (milH * scale > MAX_DRAW_H)
-		scale = MAX_DRAW_H / milH;
-	const drawW = milW * scale;
-	const drawH = milH * scale;
-	const originX = (PAGE_W - drawW) / 2 - minX * scale;
-	const originY = 26 + maxY * scale;
-	const project = (x: number, y: number) => ({ x: originX + x * scale, y: originY - y * scale });
+	const drawH = milH * frame.scale;
+	const project = (x: number, y: number) => projectBoardPoint(x, y, box);
 
-	const placed = panel.comps.map(comp => placeOne(comp, options, overrides, project));
+	const placed = panel.comps.map(comp => placeOne(comp, requirePart(partById, comp.id), options, project));
 	separateLabels(placed);
 
 	const paths = panel.paths.map(path => drawPath(path, project)).join('');
@@ -204,40 +226,55 @@ function layoutPanel(panel: Panel, options: RenderOptions, overrides: Record<str
 		partsSvg,
 		`</g>`,
 	].join('');
-	const parts = placed.map(item => ({
-		id: item.comp.id,
-		designator: item.comp.designator,
-		text: item.text,
-		dnp: item.dnp,
-		layer: item.comp.layer,
-		missing: item.missing,
-	}));
-	return { body, height: 26 + drawH + 18, parts };
+	return { body, height: 26 + drawH + 18 };
+}
+
+export function projectBoardPoint(x: number, y: number, box: BBox): Pt {
+	const frame = screenFrame(box);
+	return { x: frame.originX + x * frame.scale, y: frame.originY - y * frame.scale };
+}
+
+function screenFrame(box: BBox): { scale: number; originX: number; originY: number } {
+	const milW = Math.max(1, box.maxX - box.minX + 40);
+	const milH = Math.max(1, box.maxY - box.minY + 40);
+	const minX = box.minX - 20;
+	const maxY = box.maxY + 20;
+	let scale = (PAGE_W - MARGIN * 2) / milW;
+	if (milH * scale > MAX_DRAW_H)
+		scale = MAX_DRAW_H / milH;
+	const drawW = milW * scale;
+	return {
+		scale,
+		originX: (PAGE_W - drawW) / 2 - minX * scale,
+		originY: 26 + maxY * scale,
+	};
+}
+
+function requirePart(partById: Map<string, PartView>, id: string): PartView {
+	const part = partById.get(id);
+	if (!part)
+		throw new Error(`图纸缺少元件 ${id} 的视图数据`);
+	return part;
 }
 
 function placeOne(
 	comp: ComponentModel,
+	part: PartView,
 	options: RenderOptions,
-	overrides: Record<string, PartOverride>,
 	project: (x: number, y: number) => Pt,
 ): Placed {
-	const ov = overrides[comp.id];
-	const built = buildLabel(comp, options.mode, options.appendRating, options.showNote);
-	const text = ov && typeof ov.text === 'string' ? ov.text : built.text;
-	const missing = ov && typeof ov.text === 'string' ? !ov.text.trim() : built.missing;
-	const dnp = options.markDnp && (typeof ov?.dnp === 'boolean' ? ov.dnp : comp.dnp);
 	const p1 = project(comp.bbox.minX, comp.bbox.maxY);
 	const p2 = project(comp.bbox.maxX, comp.bbox.minY);
 	const x = Math.min(p1.x, p2.x);
 	const y = Math.min(p1.y, p2.y);
 	const w = Math.max(1, Math.abs(p2.x - p1.x));
 	const h = Math.max(1, Math.abs(p2.y - p1.y));
-	const laid = layoutText(text, w, h, clamp(options.minFont, 8, 18));
+	const laid = layoutText(part.text, w, h, clamp(options.minFont, 8, 18));
 	return {
 		comp,
-		text,
-		missing,
-		dnp,
+		text: part.text,
+		missing: part.missing,
+		showCross: options.markDnp && part.dnp,
 		x,
 		y,
 		w,
@@ -412,7 +449,7 @@ function drawPart(item: Placed): string {
 	const ref = item.showRef && item.comp.designator && item.h >= 26
 		? `<text x="${num(item.x + 2)}" y="${num(item.y + 9)}" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="8" fill="#8a8a8a">${esc(item.comp.designator)}</text>`
 		: '';
-	const cross = item.dnp
+	const cross = item.showCross
 		? `<line x1="${num(item.x)}" y1="${num(item.y)}" x2="${num(item.x + item.w)}" y2="${num(item.y + item.h)}" stroke="#161616" stroke-width="2"/><line x1="${num(item.x + item.w)}" y1="${num(item.y)}" x2="${num(item.x)}" y2="${num(item.y + item.h)}" stroke="#161616" stroke-width="2"/>`
 		: '';
 	return [
@@ -432,32 +469,6 @@ function shiftSvg(body: string, dy: number): string {
 
 function emptySvg(name: string, message: string): string {
 	return `<svg xmlns="http://www.w3.org/2000/svg" width="${PAGE_W}" height="160" viewBox="0 0 ${PAGE_W} 160"><rect width="100%" height="100%" fill="#fff"/><text x="40" y="40" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="16" font-weight="700">${esc(name)}</text><text x="40" y="72" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="14" fill="#666">${esc(message)}</text></svg>`;
-}
-
-function compareDesignator(a: PartView, b: PartView): number {
-	const left = rank(a.designator);
-	const right = rank(b.designator);
-	if (left.prefix !== right.prefix)
-		return left.prefix.localeCompare(right.prefix);
-	if (left.number !== right.number)
-		return left.number - right.number;
-	return left.rest.localeCompare(right.rest);
-}
-
-function rank(value: string): { prefix: string; number: number; rest: string } {
-	let index = 0;
-	while (index < value.length && /[A-Z]/i.test(value[index]))
-		index++;
-	const prefix = value.slice(0, index);
-	const start = index;
-	while (index < value.length && /\d/.test(value[index]))
-		index++;
-	const digits = value.slice(start, index);
-	return {
-		prefix,
-		number: digits ? Number(digits) : 0,
-		rest: value.slice(index),
-	};
 }
 
 function clamp(value: number, min: number, max: number): number {

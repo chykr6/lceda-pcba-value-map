@@ -2,6 +2,7 @@ import type { PartOverride } from './model';
 import { parseOverrides } from './protocol';
 
 const OVERRIDE_KEY_PREFIX = 'pcba-value-map:overrides:';
+const PLACED_KEY_PREFIX = 'pcba-value-map:placed:';
 const LEGACY_LOCAL_PREFIX = 'pcba-value-map:';
 const MIGRATION_FLAG_PREFIX = 'pcba-value-map:migrated-ls:';
 
@@ -17,6 +18,10 @@ export interface LegacyLocalStore {
 
 export function overrideStorageKey(boardKey: string): string {
 	return `${OVERRIDE_KEY_PREFIX}${boardKey}`;
+}
+
+export function placedStorageKey(boardKey: string): string {
+	return `${PLACED_KEY_PREFIX}${boardKey}`;
 }
 
 export function createHostOverrideStore(): OverrideStore {
@@ -99,6 +104,48 @@ export async function loadOverridesForBoard(
 		throw new Error(`旧缓存已迁移，但删除 localStorage ${legacyKey} 失败：${errorText(error)}`);
 	}
 	return { overrides, migratedFromLegacy: true };
+}
+
+export function parsePlacedIds(value: unknown): string[] {
+	if (value == null)
+		return [];
+	if (!Array.isArray(value))
+		throw new Error('贴片进度缓存格式无效：需要字符串数组');
+	const ids: string[] = [];
+	const seen = new Set<string>();
+	for (const item of value) {
+		if (typeof item !== 'string' || !item)
+			throw new Error('贴片进度缓存格式无效：元素必须是非空字符串');
+		if (seen.has(item))
+			throw new Error(`贴片进度缓存格式无效：重复元件 ${item}`);
+		seen.add(item);
+		ids.push(item);
+	}
+	return ids;
+}
+
+export async function loadPlacedForBoard(boardKey: string, store: OverrideStore): Promise<string[]> {
+	const key = placedStorageKey(boardKey);
+	let current: unknown;
+	try {
+		current = store.get(key);
+	}
+	catch (error) {
+		throw new Error(`读取贴片进度失败（${key}）：${errorText(error)}`);
+	}
+	try {
+		return parsePlacedIds(current);
+	}
+	catch (error) {
+		throw new Error(`读取贴片进度失败（${key}）：${errorText(error)}`);
+	}
+}
+
+export async function savePlacedForBoard(boardKey: string, ids: readonly string[], store: OverrideStore): Promise<void> {
+	const key = placedStorageKey(boardKey);
+	const saved = await store.set(key, [...ids]);
+	if (!saved)
+		throw new Error(`sys_Storage 写入失败：${key} 返回 false`);
 }
 
 export async function saveOverridesForBoard(

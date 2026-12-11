@@ -113,6 +113,9 @@ const sheet = renderSheet(board, {
 	appendRating: true,
 	showNote: false,
 	minFont: 11,
+	mirrorBottom: true,
+	rotation: 0,
+	hiddenPrefixes: [],
 }, {});
 assert.match(sheet.svg, /10K/);
 assert.match(sheet.svg, /GD32F305RBT6/);

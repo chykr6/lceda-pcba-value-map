@@ -4,6 +4,7 @@
 /coverage/
 /dist/
 /dist-test/
+/iframe/app.js
 /node_modules/
 /build/label-test.cjs
 /build/dist/

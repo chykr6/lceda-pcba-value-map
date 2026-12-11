@@ -3,7 +3,7 @@ import type { ClientRequest, RpcReply } from './protocol';
 import type { LegacyLocalStore, OverrideStore } from './storage';
 import { parseClientRequest } from './protocol';
 import { defaultOptions, renderSheet } from './render';
-import { loadOverridesForBoard, saveOverridesForBoard } from './storage';
+import { loadOverridesForBoard, loadPlacedForBoard, saveOverridesForBoard, savePlacedForBoard } from './storage';
 
 export interface SaveFileFn {
 	(blob: Blob, filename: string): Promise<void>;
@@ -23,8 +23,10 @@ export class ValueMapSession {
 	private model: BoardModel | null = null;
 	private options: RenderOptions = defaultOptions();
 	private overrides: Record<string, PartOverride> = {};
+	private placed = new Set<string>();
 	private lastView: SheetView | null = null;
 	private overridesSaved = true;
+	private placedSaved = true;
 	private chain: Promise<void> = Promise.resolve();
 	private openGeneration = 0;
 	private opening = false;
@@ -40,19 +42,25 @@ export class ValueMapSession {
 			const loaded = await loadOverridesForBoard(board.key, this.deps.store, this.deps.legacy ?? null);
 			if (generation !== this.openGeneration)
 				throw new Error('打开 PCB 被更新的打开请求抢占');
+			const placedIds = await loadPlacedForBoard(board.key, this.deps.store);
+			if (generation !== this.openGeneration)
+				throw new Error('打开 PCB 被更新的打开请求抢占');
 
 			const options = defaultOptions();
 			const bottoms = board.components.filter(component => component.layer === 2).length;
 			if (bottoms === board.components.length && bottoms > 0)
 				options.side = 'bottom';
-			const view = renderSheet(board, options, loaded.overrides);
+			const placed = new Set(placedIds);
+			const view = renderSheet(board, options, loaded.overrides, placed);
 			if (generation !== this.openGeneration)
 				throw new Error('打开 PCB 被更新的打开请求抢占');
 
 			this.model = board;
 			this.options = options;
 			this.overrides = loaded.overrides;
+			this.placed = placed;
 			this.overridesSaved = true;
+			this.placedSaved = true;
 			this.lastView = view;
 			return { migratedFromLegacy: loaded.migratedFromLegacy };
 		}
@@ -139,6 +147,28 @@ export class ValueMapSession {
 				return await this.persistAndReply(board.key, generation);
 			case 'retrySaveOverrides':
 				return await this.persistAndReply(board.key, generation);
+			case 'setPlaced': {
+				const known = new Set(board.components.map(component => component.id));
+				for (const id of request.ids) {
+					if (!known.has(id)) {
+						return {
+							ok: false,
+							code: 'INVALID_REQUEST',
+							error: `板上没有元件 ${id}`,
+						};
+					}
+				}
+				for (const id of request.ids) {
+					if (request.placed)
+						this.placed.add(id);
+					else
+						this.placed.delete(id);
+				}
+				this.rebuildView();
+				return await this.persistPlacedAndReply(board.key, generation);
+			}
+			case 'retrySavePlaced':
+				return await this.persistPlacedAndReply(board.key, generation);
 			case 'export':
 				return await this.exportSheet(request.kind, request.filename, request.b64, generation);
 			default: {
@@ -187,6 +217,7 @@ export class ValueMapSession {
 				ok: false,
 				code: 'SAVE_FAILED',
 				error: `导出失败（${name}）：${errorText(error)}`,
+				failedOp: 'export',
 			};
 		}
 	}
@@ -212,12 +243,47 @@ export class ValueMapSession {
 			return {
 				ok: false,
 				code: 'STORAGE_FAILED',
+				failedOp: 'overrides',
 				error: `保存手工修改失败：${errorText(error)}`,
 				view,
 				options,
 				boardKey,
 				boardName,
 				overridesSaved: false,
+				placedSaved: this.placedSaved,
+			};
+		}
+	}
+
+	private async persistPlacedAndReply(boardKey: string, generation: number): Promise<RpcReply> {
+		if (generation !== this.openGeneration || !this.model || this.model.key !== boardKey || !this.lastView)
+			return switchedOrMissing(generation, this.openGeneration);
+		const snapshot = [...this.placed].sort();
+		const view = this.lastView;
+		const options = this.options;
+		const boardName = this.model.name;
+		try {
+			await savePlacedForBoard(boardKey, snapshot, this.deps.store);
+			if (generation !== this.openGeneration || this.model?.key !== boardKey)
+				return switchedOrMissing(generation, this.openGeneration);
+			this.placedSaved = true;
+			return this.okReply(generation);
+		}
+		catch (error) {
+			if (generation !== this.openGeneration || this.model?.key !== boardKey)
+				return switchedOrMissing(generation, this.openGeneration);
+			this.placedSaved = false;
+			return {
+				ok: false,
+				code: 'STORAGE_FAILED',
+				failedOp: 'placed',
+				error: `保存贴片进度失败：${errorText(error)}`,
+				view,
+				options,
+				boardKey,
+				boardName,
+				overridesSaved: this.overridesSaved,
+				placedSaved: false,
 			};
 		}
 	}
@@ -225,7 +291,7 @@ export class ValueMapSession {
 	private rebuildView(): void {
 		if (!this.model)
 			return;
-		this.lastView = renderSheet(this.model, this.options, this.overrides);
+		this.lastView = renderSheet(this.model, this.options, this.overrides, this.placed);
 	}
 
 	private okReply(generation: number): RpcReply {
@@ -239,6 +305,7 @@ export class ValueMapSession {
 			boardName: this.model.name,
 			sessionGeneration: generation,
 			overridesSaved: this.overridesSaved,
+			placedSaved: this.placedSaved,
 		};
 	}
 

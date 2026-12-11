@@ -2,7 +2,7 @@ import type { BoardModel, PartOverride } from './model';
 import type { LegacyLocalStore, OverrideStore } from './storage';
 import assert from 'node:assert/strict';
 import { ValueMapSession } from './session';
-import { overrideStorageKey } from './storage';
+import { overrideStorageKey, placedStorageKey } from './storage';
 
 function demoBoard(key = 'board-a'): BoardModel {
 	return {
@@ -320,6 +320,122 @@ function sessionOf(store: OverrideStore, legacy: LegacyLocalStore | null = null,
 	const bad = await session.handleRaw(bound(1, { op: 'setOptions', options: { side: 'sideways' } }));
 	assert.equal(bad.ok, false);
 	assert.equal(bad.ok === false && bad.code, 'INVALID_REQUEST');
+}
+
+/** 贴片进度单独写入 sys_Storage；失败可重试，清除手工修改不会清掉进度。 */
+{
+	const store = new MemoryStore();
+	const session = sessionOf(store);
+	await session.openBoard(demoBoard());
+	store.failKeys.add(placedStorageKey('board-a'));
+	const failed = await session.handleRaw(bound(1, { op: 'setPlaced', ids: ['r1', 'c1'], placed: true }));
+	assert.equal(failed.ok, false);
+	assert.equal(failed.ok === false && failed.code, 'STORAGE_FAILED');
+	assert.equal(failed.ok === false && failed.failedOp, 'placed');
+	assert.match(failed.ok === false ? failed.error : '', /保存贴片进度失败/);
+	assert.equal(store.get(overrideStorageKey('board-a')), undefined);
+	assert.equal(store.get(placedStorageKey('board-a')), undefined);
+
+	store.failKeys.clear();
+	const retried = await session.handleRaw(bound(1, { op: 'retrySavePlaced' }));
+	assert.equal(retried.ok, true);
+	if (retried.ok) {
+		assert.equal(retried.placedSaved, true);
+		assert.equal(retried.view.progress.state, 'done');
+		assert.equal(retried.view.progress.placed, 2);
+	}
+	assert.deepEqual(store.get(placedStorageKey('board-a')), ['c1', 'r1']);
+
+	const unmarked = await session.handleRaw(bound(1, { op: 'setPlaced', ids: ['c1'], placed: false }));
+	assert.equal(unmarked.ok, true);
+	if (unmarked.ok)
+		assert.equal(unmarked.view.progress.state, 'partial');
+
+	await session.handleRaw(bound(1, { op: 'setOverride', id: 'r1', text: 'KEEP-TEXT' }));
+	const reset = await session.handleRaw(bound(1, { op: 'resetOverrides' }));
+	assert.equal(reset.ok, true);
+	if (reset.ok) {
+		assert.doesNotMatch(reset.view.svg, /KEEP-TEXT/);
+		assert.equal(reset.view.parts.find(part => part.id === 'r1')?.placed, true);
+	}
+	assert.deepEqual(store.get(placedStorageKey('board-a')), ['r1']);
+
+	const before = await session.handleRaw({ op: 'handshake' });
+	const hiddenCross = await session.handleRaw(bound(1, { op: 'setOptions', options: { markDnp: false } }));
+	assert.equal(before.ok && hiddenCross.ok && before.view.progress.placeable, hiddenCross.ok ? hiddenCross.view.progress.placeable : -1);
+
+	const unknown = await session.handleRaw(bound(1, { op: 'setPlaced', ids: ['missing-part'], placed: true }));
+	assert.equal(unknown.ok, false);
+	assert.equal(unknown.ok === false && unknown.code, 'INVALID_REQUEST');
+	const duplicate = await session.handleRaw(bound(1, { op: 'setPlaced', ids: ['r1', 'r1'], placed: true }));
+	assert.equal(duplicate.ok, false);
+	assert.equal(duplicate.ok === false && duplicate.code, 'INVALID_REQUEST');
+	assert.deepEqual(store.get(placedStorageKey('board-a')), ['r1']);
+}
+
+/** 坏的贴片进度不能把新板套到旧会话上；切板后进度按 UUID 分开。 */
+{
+	const store = new MemoryStore();
+	const session = sessionOf(store);
+	await session.openBoard(demoBoard('board-a'));
+	await session.handleRaw(bound(1, { op: 'setPlaced', ids: ['r1'], placed: true }));
+	store.data.set(placedStorageKey('board-b'), { bad: true });
+	await assert.rejects(() => session.openBoard(demoBoard('board-b')), /读取贴片进度/);
+	const kept = await session.handleRaw({ op: 'handshake' });
+	assert.equal(kept.ok, true);
+	if (kept.ok) {
+		assert.equal(kept.boardKey, 'board-a');
+		assert.equal(kept.view.parts.find(part => part.id === 'r1')?.placed, true);
+	}
+
+	store.data.set(placedStorageKey('board-b'), []);
+	await session.openBoard(demoBoard('board-b'));
+	const other = await session.handleRaw({ op: 'handshake' });
+	assert.equal(other.ok, true);
+	if (other.ok)
+		assert.equal(other.view.progress.placed, 0);
+	await session.openBoard(demoBoard('board-a'));
+	const restored = await session.handleRaw({ op: 'handshake' });
+	assert.equal(restored.ok, true);
+	if (restored.ok)
+		assert.equal(restored.view.parts.find(part => part.id === 'r1')?.placed, true);
+}
+
+/** 旋转和隐藏进入导出的 SVG；缩放高亮不在这份字符串里。 */
+{
+	const store = new MemoryStore();
+	let saved = '';
+	const session = new ValueMapSession({
+		store,
+		saveFile: async (blob) => {
+			saved = await blob.text();
+		},
+	});
+	const withTp = demoBoard();
+	withTp.components.push({
+		...withTp.components[0]!,
+		id: 'tp1',
+		designator: 'TP1',
+		x: 300,
+		name: 'TP',
+		other: {},
+	});
+	await session.openBoard(withTp);
+	const plain = session.getView()?.svg ?? '';
+	const changed = await session.handleRaw(bound(1, {
+		op: 'setOptions',
+		options: { rotation: 90, hiddenPrefixes: ['TP'] },
+	}));
+	assert.equal(changed.ok, true);
+	const exported = await session.handleRaw(bound(1, { op: 'export', kind: 'svg', filename: 'turned.svg' }));
+	assert.equal(exported.ok, true);
+	if (exported.ok) {
+		assert.equal(saved, exported.view.svg);
+		assert.notEqual(saved, plain);
+		assert.doesNotMatch(saved, /data-id="tp1"/);
+		assert.doesNotMatch(saved, /class="hot"|data-highlight/);
+		assert.match(saved, /旋转 90°/);
+	}
 }
 
 console.log('session checks passed');

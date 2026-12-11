@@ -6,6 +6,7 @@ import fs from 'fs-extra';
 import { WebSocketServer } from 'ws';
 
 import common from '../config/esbuild.common.ts';
+import { iframeBuild } from '../config/esbuild.iframe.ts';
 import rawExtensionConfig from '../extension.json' with { type: 'json' };
 
 import { fixUuid, packageExtension, testUuid } from './utils.ts';
@@ -140,10 +141,15 @@ async function main() {
 		...common,
 		plugins: [rebuildPlugin],
 	});
+	const iframeCtx = await esbuild.context({
+		...iframeBuild,
+		plugins: [rebuildPlugin],
+	});
 
 	// 初始构建
 	console.log('[Dev Mode] Starting initial build...');
 	await ctx.rebuild();
+	await iframeCtx.rebuild();
 	console.log('[Dev Mode] Initial build complete');
 
 	// 初始打包
@@ -151,6 +157,7 @@ async function main() {
 	await packageExtension(ROOT_DIR, EEXT_PATH);
 	// 启动文件监听
 	await ctx.watch();
+	await iframeCtx.watch();
 	console.log('[Dev Mode] File watcher started, waiting for changes...');
 }
 
