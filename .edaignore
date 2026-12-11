@@ -2,11 +2,6 @@
 /.github/
 /.husky/
 /.vscode/
-/README.en.md
-/README.ja.md
-/README.ru.md
-/README.zh-Hant.md
-/CHANGELOG.md
 /build/
 /config/
 /coverage/
@@ -18,9 +13,10 @@
 /.gitattributes
 /.gitignore
 /.npmrc
+/.sdk-manifest.json
 /eslint.config.mjs
 /package-lock.json
 /package.json
-/tsconfig.json
+/tsconfig*.json
 .eslintcache
 debug.log

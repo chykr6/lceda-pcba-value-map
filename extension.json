@@ -4,14 +4,14 @@
 	"displayName": "贴片元件值图",
 	"description": "按元件实际位置一键生成贴片装配图，在每个元件区域标出阻值、容值或型号。未贴装的器件打叉。",
 	"version": "1.0.4",
-	"publisher": "local",
+	"publisher": "chykr6",
 	"engines": {
 		"eda": "^3.2.0"
 	},
 	"license": "Apache-2.0",
 	"repository": {
-		"type": "extension-store",
-		"url": ""
+		"type": "git",
+		"url": "https://github.com/chykr6/lceda-pcba-value-map.git"
 	},
 	"categories": "PCB",
 	"keywords": [
@@ -23,8 +23,8 @@
 	"images": {
 		"logo": "./images/logo.png"
 	},
-	"homepage": "",
-	"bugs": "",
+	"homepage": "https://github.com/chykr6/lceda-pcba-value-map#readme",
+	"bugs": "https://github.com/chykr6/lceda-pcba-value-map/issues",
 	"activationEvents": {},
 	"entry": "./dist/index",
 	"dependentExtensions": {},

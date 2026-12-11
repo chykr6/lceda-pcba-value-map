@@ -7,13 +7,16 @@ import fs from 'fs-extra';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.join(__dirname, '..');
-const srcDir = path.join(rootDir, 'src');
 const outDir = path.join(rootDir, 'dist-test');
 
 async function main(): Promise<void> {
-	const entries = (await fs.readdir(srcDir))
-		.filter(name => name.endsWith('.test.ts'))
-		.sort();
+	const entries: string[] = [];
+	for (const dir of ['src', 'build']) {
+		const files = (await fs.readdir(path.join(rootDir, dir)))
+			.filter(name => name.endsWith('.test.ts'))
+			.sort();
+		entries.push(...files.map(name => `${dir}/${name}`));
+	}
 	if (!entries.length)
 		throw new Error('未找到任何 *.test.ts');
 
@@ -21,7 +24,7 @@ async function main(): Promise<void> {
 
 	let failed = 0;
 	for (const entry of entries) {
-		const infile = path.join(srcDir, entry);
+		const infile = path.join(rootDir, entry);
 		const outfile = path.join(outDir, entry.replace(/\.ts$/, '.mjs'));
 		await esbuild.build({
 			entryPoints: [infile],
@@ -30,6 +33,7 @@ async function main(): Promise<void> {
 			format: 'esm',
 			outfile,
 			logLevel: 'silent',
+			packages: 'external',
 		});
 		const result = spawnSync(process.execPath, [outfile], {
 			cwd: rootDir,

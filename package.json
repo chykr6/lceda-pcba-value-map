@@ -4,24 +4,33 @@
 	"version": "1.0.4",
 	"private": true,
 	"description": "嘉立创 EDA 专业版扩展：一键生成贴片元件值装配图",
-	"author": "local",
+	"author": "chykr6",
 	"license": "Apache-2.0",
-	"homepage": "https://pro.lceda.cn/",
+	"homepage": "https://github.com/chykr6/lceda-pcba-value-map#readme",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/chykr6/lceda-pcba-value-map.git"
+	},
+	"bugs": {
+		"url": "https://github.com/chykr6/lceda-pcba-value-map/issues"
+	},
 	"engines": {
-		"node": ">=20.17.0"
+		"node": ">=22.18.0"
 	},
 	"scripts": {
-		"compile": "rimraf ./dist/ && ts-node ./config/esbuild.prod.ts",
+		"compile": "rimraf ./dist/ && node ./config/esbuild.prod.ts",
 		"lint": "eslint",
 		"fix": "eslint --fix",
-		"test": "ts-node ./build/run-tests.ts",
-		"typecheck": "tsc --noEmit",
-		"build": "npm run compile && ts-node ./build/packaged.ts",
-		"debug": "ts-node ./build/dev.ts",
-		"update:check": "ts-node ./build/update.ts check",
-		"update": "ts-node ./build/update.ts update && npm install",
-		"manifest:generate": "npm install && ts-node ./build/manifest.ts generate",
-		"manifest:bump": "npm install && ts-node ./build/manifest.ts bump && npm install"
+		"test": "node ./build/run-tests.ts",
+		"typecheck": "tsc --noEmit && tsc -p tsconfig.build.json",
+		"check:version": "node ./build/check-release.ts version",
+		"check:package": "node ./build/check-release.ts package",
+		"build": "npm run check:version && npm run compile && node ./build/packaged.ts && npm run check:package",
+		"debug": "node ./build/dev.ts",
+		"update:check": "node ./build/update.ts check",
+		"update": "node ./build/update.ts update && npm install",
+		"manifest:generate": "npm install && node ./build/manifest.ts generate",
+		"manifest:bump": "npm install && node ./build/manifest.ts bump && npm install"
 	},
 	"devDependencies": {
 		"@antfu/eslint-config": "^5.4.1",
@@ -36,7 +45,6 @@
 		"lint-staged": "^16.2.3",
 		"rimraf": "^6.0.1",
 		"simple-git-hooks": "^2.13.1",
-		"ts-node": "^10.9.2",
 		"typescript": "^5.7.3",
 		"ws": "^8.18.0"
 	},

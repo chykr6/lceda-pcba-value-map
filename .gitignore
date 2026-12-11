@@ -8,6 +8,7 @@
 /node_modules/
 /build/label-test.cjs
 /build/dist/
+/build/release/
 /.eslintcache
 debug.log
 *.log
