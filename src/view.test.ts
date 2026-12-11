@@ -39,6 +39,10 @@ function options(patch: Partial<RenderOptions> = {}): RenderOptions {
 		mirrorBottom: true,
 		rotation: 0,
 		hiddenPrefixes: [],
+		pngScale: 2,
+		showTitle: false,
+		titleVersion: '',
+		titleDate: '',
 		...patch,
 	};
 }
@@ -51,6 +55,8 @@ function component(partial: Partial<ComponentModel> & Pick<ComponentModel, 'id' 
 		mpn: '',
 		supplierId: '',
 		footprint: '0603',
+		footprintUuid: '',
+		footprintLibraryUuid: '',
 		layer: 1,
 		x,
 		y,

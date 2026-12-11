@@ -182,6 +182,8 @@ assert.deepEqual(preferBody({ minX: 200, minY: 200, maxX: 260, maxY: 240 }, { mi
 				mpn: '',
 				supplierId: '',
 				footprint: '0603',
+				footprintUuid: '',
+				footprintLibraryUuid: '',
 				layer: 2,
 				x: 100,
 				y: 100,
@@ -196,6 +198,8 @@ assert.deepEqual(preferBody({ minX: 200, minY: 200, maxX: 260, maxY: 240 }, { mi
 				mpn: '',
 				supplierId: '',
 				footprint: '0603',
+				footprintUuid: '',
+				footprintLibraryUuid: '',
 				layer: 2,
 				x: 900,
 				y: 100,
@@ -217,6 +221,10 @@ assert.deepEqual(preferBody({ minX: 200, minY: 200, maxX: 260, maxY: 240 }, { mi
 		mirrorBottom: true,
 		rotation: 0 as const,
 		hiddenPrefixes: [],
+		pngScale: 2 as const,
+		showTitle: false,
+		titleVersion: '',
+		titleDate: '',
 	};
 	const sheet = renderSheet(board, opts, {});
 	assert.match(sheet.svg, /底层（从背面看，已左右翻转）/);

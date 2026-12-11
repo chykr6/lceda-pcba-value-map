@@ -1,9 +1,11 @@
-import type { BBox, BoardModel, ComponentModel, PartOverride, PartView, Pt, QuarterTurn, RenderOptions, SheetView } from './model';
+import type { BBox, BoardModel, ComponentModel, PartOverride, PartView, Pt, QuarterTurn, RenderOptions, SheetPage, SheetView, Side } from './model';
 import type { ViewPose } from './view-transform';
+import { footprintIdentity } from './batch';
 import { compareDesignator, hiddenByPrefixes } from './filter';
 import { buildValueGroups, componentIdentity, effectiveDnp, isManual, placementProgress } from './group';
 import { buildLabel } from './label';
-import { poseComponent, posePoint } from './view-transform';
+import { offsetToScreen } from './label-adjust';
+import { poseBBox, poseComponent, posePoint } from './view-transform';
 
 const PAGE_W = 1480;
 const MARGIN = 40;
@@ -25,12 +27,17 @@ interface Placed {
 	lw: number;
 	lh: number;
 	showRef: boolean;
+	offsetX: number;
+	offsetY: number;
+	labelRotation: 0 | 90;
 }
 
 interface Panel {
 	title: string;
+	side: 'top' | 'bottom';
 	paths: Pt[][];
 	comps: ComponentModel[];
+	pose: ViewPose;
 }
 
 export function defaultOptions(): RenderOptions {
@@ -45,6 +52,10 @@ export function defaultOptions(): RenderOptions {
 		mirrorBottom: true,
 		rotation: 0,
 		hiddenPrefixes: [],
+		pngScale: 2,
+		showTitle: false,
+		titleVersion: '',
+		titleDate: '',
 	};
 }
 
@@ -61,6 +72,7 @@ export function renderSheet(
 	options: RenderOptions,
 	overrides: Record<string, PartOverride>,
 	placedIds: ReadonlySet<string> = new Set(),
+	today = '',
 ): SheetView {
 	const top = board.components.filter(comp => comp.layer !== 2).length;
 	const bottom = board.components.length - top;
@@ -77,8 +89,11 @@ export function renderSheet(
 	const chunks: string[] = [];
 	let cursor = FIRST_PANEL_OFFSET;
 
+	const pages: SheetPage[] = [];
+	const resolvedTitleDate = options.showTitle ? (options.titleDate || today) : '';
 	if (panels.length === 0) {
 		const svg = emptySvg(board.name, '这块板没有可绘制的元件或板框');
+		const side = options.side === 'bottom' ? 'bottom' : 'top';
 		return {
 			svg,
 			width: PAGE_W,
@@ -88,25 +103,41 @@ export function renderSheet(
 			filename: fileStem(board.name),
 			groups,
 			progress,
+			pages: [{
+				side,
+				sideLabel: side === 'bottom' ? '底层' : '顶层',
+				svg,
+				width: PAGE_W,
+				height: 160,
+			}],
+			resolvedTitleDate,
 		};
 	}
 
+	const header = documentHeader(board.name, options, resolvedTitleDate);
+	cursor = header.height;
 	for (const panel of panels) {
 		const built = layoutPanel(panel, options, partById);
+		pages.push({
+			side: panel.side,
+			sideLabel: panel.side === 'bottom' ? '底层' : '顶层',
+			svg: standaloneSvg(built.body, built.height),
+			width: PAGE_W,
+			height: built.height,
+		});
 		chunks.push(shiftSvg(built.body, cursor));
 		cursor += built.height;
 	}
 
 	const height = cursor + 28;
-	const title = `${esc(board.name)}  贴片元件值图`;
 	const cross = options.markDnp ? '不贴装的器件已打叉。' : '当前未绘制不贴装打叉。';
 	const footer = `红字是元件值或型号，不是位号。${cross}本页 ${shown} 个，不贴装 ${dnpCount} 个，缺值 ${missing} 个。`;
 	const svg = [
-		`<svg xmlns="http://www.w3.org/2000/svg" width="${PAGE_W}" height="${height}" viewBox="0 0 ${PAGE_W} ${height}">`,
+		`<svg xmlns="http://www.w3.org/2000/svg" width="${PAGE_W}" height="${num(height)}" viewBox="0 0 ${PAGE_W} ${num(height)}" preserveAspectRatio="xMidYMid meet">`,
 		`<rect width="100%" height="100%" fill="#ffffff"/>`,
-		`<text x="${MARGIN}" y="22" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="15" font-weight="700" fill="#222">${title}</text>`,
+		header.svg,
 		chunks.join(''),
-		`<text x="${MARGIN}" y="${height - 10}" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="11" fill="#666">${esc(footer)}</text>`,
+		`<text x="${MARGIN}" y="${num(height - 10)}" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="11" fill="#666">${esc(footer)}</text>`,
 		`</svg>`,
 	].join('');
 
@@ -119,6 +150,8 @@ export function renderSheet(
 		filename: fileStem(board.name),
 		groups,
 		progress,
+		pages,
+		resolvedTitleDate,
 	};
 }
 
@@ -131,6 +164,7 @@ function describePart(
 	const override = overrides[comp.id];
 	const built = buildLabel(comp, options.mode, options.appendRating, options.showNote);
 	const identity = componentIdentity(comp);
+	const footprint = footprintIdentity(comp);
 	const hidden = hiddenByPrefixes(comp.designator, options.hiddenPrefixes);
 	const onSide = options.side === 'both' || (options.side === 'bottom' ? comp.layer === 2 : comp.layer !== 2);
 	return {
@@ -147,6 +181,13 @@ function describePart(
 		hidden,
 		onSheet: onSide && !hidden,
 		placed: placedIds.has(comp.id),
+		footprintKey: footprint.key,
+		footprintLabel: footprint.label,
+		footprintBatchable: footprint.batchable,
+		labelRotation: override?.labelRotation === 90 ? 90 : 0,
+		offsetX: override?.offsetX ?? 0,
+		offsetY: override?.offsetY ?? 0,
+		fontSize: typeof override?.fontSize === 'number' ? override.fontSize : null,
 	};
 }
 
@@ -164,6 +205,8 @@ function panelsFor(board: BoardModel, options: RenderOptions): Panel[] {
 		const box = contentBounds(board.paths, comps);
 		return {
 			title: panelTitle(one, pose.mirrorX, options.rotation),
+			side: one,
+			pose,
 			paths: box ? board.paths.map(path => path.map(point => posePoint(point, box, pose))) : board.paths,
 			comps: box ? comps.map(comp => poseComponent(comp, box, pose)) : comps,
 		};
@@ -216,6 +259,7 @@ function layoutPanel(panel: Panel, options: RenderOptions, partById: Map<string,
 
 	const placed = panel.comps.map(comp => placeOne(comp, requirePart(partById, comp.id), options, project));
 	separateLabels(placed);
+	applyManualOffsets(placed, panel.pose, frame.scale);
 
 	const paths = panel.paths.map(path => drawPath(path, project)).join('');
 	const partsSvg = [...placed].sort((a, b) => (b.w * b.h) - (a.w * a.h)).map(drawPart).join('');
@@ -269,7 +313,7 @@ function placeOne(
 	const y = Math.min(p1.y, p2.y);
 	const w = Math.max(1, Math.abs(p2.x - p1.x));
 	const h = Math.max(1, Math.abs(p2.y - p1.y));
-	const laid = layoutText(part.text, w, h, clamp(options.minFont, 8, 18));
+	const laid = layoutText(part.text, w, h, clamp(options.minFont, 8, 18), part.fontSize);
 	return {
 		comp,
 		text: part.text,
@@ -286,11 +330,23 @@ function placeOne(
 		lw: laid.lw,
 		lh: laid.lh,
 		showRef: options.showDesignator,
+		offsetX: part.offsetX,
+		offsetY: part.offsetY,
+		labelRotation: part.labelRotation,
 	};
 }
 
-function layoutText(text: string, boxW: number, boxH: number, minFont: number): { lines: string[]; fs: number; lw: number; lh: number } {
+function layoutText(text: string, boxW: number, boxH: number, minFont: number, fixedFont: number | null): { lines: string[]; fs: number; lw: number; lh: number } {
 	const plain = text.trim() || ' ';
+	if (fixedFont != null) {
+		const lines = wrapLines(plain, fixedFont, Math.max(boxW * 0.94, fixedFont * 3.2));
+		return {
+			lines,
+			fs: fixedFont,
+			lw: Math.max(...lines.map(line => textWidth(line, fixedFont)), 1),
+			lh: lines.length * fixedFont * 1.16,
+		};
+	}
 	const start = Math.min(26, Math.max(minFont, Math.min(boxH * 0.46, 22)));
 	for (let fs = start; fs >= minFont - 0.01; fs -= 0.5) {
 		const size = Math.max(minFont, Math.round(fs * 2) / 2);
@@ -442,6 +498,9 @@ function drawPart(item: Placed): string {
 		const dy = index === 0 ? firstDy : item.fs * 1.16;
 		return `<tspan x="${num(item.cx)}" dy="${num(dy)}">${esc(line)}</tspan>`;
 	}).join('');
+	const spin = item.labelRotation === 90
+		? ` transform="rotate(90 ${num(item.cx)} ${num(item.cy)})"`
+		: '';
 	const shifted = Math.hypot(item.cx - (item.x + item.w / 2), item.cy - (item.y + item.h / 2)) > 8;
 	const leader = shifted
 		? `<line x1="${num(item.x + item.w / 2)}" y1="${num(item.y + item.h / 2)}" x2="${num(item.cx)}" y2="${num(item.cy)}" stroke="#b9b9b9" stroke-width="0.8"/>`
@@ -457,7 +516,7 @@ function drawPart(item: Placed): string {
 		`<rect x="${num(item.x)}" y="${num(item.y)}" width="${num(item.w)}" height="${num(item.h)}" fill="#ffffff" stroke="#222" stroke-width="1"/>`,
 		leader,
 		ref,
-		`<text x="${num(item.cx)}" y="${num(item.cy)}" text-anchor="middle" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="${item.fs}" font-weight="700" fill="#d40000" stroke="#ffffff" stroke-width="${num(halo)}" paint-order="stroke fill" stroke-linejoin="round">${tspans}</text>`,
+		`<text x="${num(item.cx)}" y="${num(item.cy)}"${spin} text-anchor="middle" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="${item.fs}" font-weight="700" fill="#d40000" stroke="#ffffff" stroke-width="${num(halo)}" paint-order="stroke fill" stroke-linejoin="round">${tspans}</text>`,
 		cross,
 		`</g>`,
 	].join('');
@@ -468,7 +527,73 @@ function shiftSvg(body: string, dy: number): string {
 }
 
 function emptySvg(name: string, message: string): string {
-	return `<svg xmlns="http://www.w3.org/2000/svg" width="${PAGE_W}" height="160" viewBox="0 0 ${PAGE_W} 160"><rect width="100%" height="100%" fill="#fff"/><text x="40" y="40" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="16" font-weight="700">${esc(name)}</text><text x="40" y="72" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="14" fill="#666">${esc(message)}</text></svg>`;
+	return `<svg xmlns="http://www.w3.org/2000/svg" width="${PAGE_W}" height="160" viewBox="0 0 ${PAGE_W} 160" preserveAspectRatio="xMidYMid meet"><rect width="100%" height="100%" fill="#fff"/><text x="40" y="40" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="16" font-weight="700">${esc(name)}</text><text x="40" y="72" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="14" fill="#666">${esc(message)}</text></svg>`;
+}
+
+function documentHeader(boardName: string, options: RenderOptions, date: string): { svg: string; height: number } {
+	if (!options.showTitle) {
+		return {
+			svg: `<text x="${MARGIN}" y="22" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="15" font-weight="700" fill="#222">${esc(boardName)}  贴片元件值图</text>`,
+			height: FIRST_PANEL_OFFSET,
+		};
+	}
+	if (!/^\d{4}-\d{2}-\d{2}$/.test(date))
+		throw new Error('标题栏缺少有效日期');
+	const rows: Array<[string, string]> = [
+		['板名', boardName],
+		['版本', options.titleVersion],
+		['面别', sheetSideLabel(options.side)],
+		['日期', date],
+	];
+	const lines = rows.map((row, index) => {
+		const y = 24 + index * 16;
+		return `<text x="${MARGIN + 8}" y="${y}" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="12" fill="#222"><tspan font-weight="700">${esc(row[0])}</tspan> ${esc(row[1])}</text>`;
+	}).join('');
+	const height = 24 + rows.length * 16 + 10;
+	return {
+		svg: `<rect x="${MARGIN}" y="8" width="${PAGE_W - MARGIN * 2}" height="${height - 14}" fill="#ffffff" stroke="#222" stroke-width="1"/>${lines}`,
+		height,
+	};
+}
+
+function sheetSideLabel(side: Side): string {
+	if (side === 'both')
+		return '双面';
+	if (side === 'bottom')
+		return '底层';
+	return '顶层';
+}
+
+function standaloneSvg(body: string, height: number): string {
+	return [
+		`<svg xmlns="http://www.w3.org/2000/svg" width="${PAGE_W}" height="${num(height)}" viewBox="0 0 ${PAGE_W} ${num(height)}" preserveAspectRatio="xMidYMid meet">`,
+		`<rect width="100%" height="100%" fill="#ffffff"/>`,
+		body,
+		`</svg>`,
+	].join('');
+}
+
+function applyManualOffsets(items: Placed[], pose: ViewPose, scale: number): void {
+	for (const item of items) {
+		if (!item.offsetX && !item.offsetY)
+			continue;
+		const delta = offsetToScreen({ x: item.offsetX, y: item.offsetY }, pose, scale);
+		item.cx += delta.x;
+		item.cy += delta.y;
+	}
+}
+
+/** 人工偏移在当前面板比例下的屏幕位移。测试用它核对图纸，不读取预览缩放。 */
+export function manualLabelShift(paths: Pt[][], comps: Array<{ bbox: BBox }>, pose: ViewPose, offset: Pt): Pt {
+	const source = contentBounds(paths, comps);
+	if (!source)
+		throw new Error('没有可绘制内容，不能换算标签偏移');
+	const posedPaths = paths.map(path => path.map(point => posePoint(point, source, pose)));
+	const posedComps = comps.map(comp => ({ bbox: poseBBox(comp.bbox, source, pose) }));
+	const posed = contentBounds(posedPaths, posedComps);
+	if (!posed)
+		throw new Error('变换后没有可绘制内容，不能换算标签偏移');
+	return offsetToScreen(offset, pose, screenFrame(posed).scale);
 }
 
 function clamp(value: number, min: number, max: number): number {

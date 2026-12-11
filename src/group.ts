@@ -106,10 +106,22 @@ export function effectiveDnp(componentDnp: boolean, override: { dnp?: boolean } 
 	return typeof override?.dnp === 'boolean' ? override.dnp : componentDnp;
 }
 
-export function isManual(override: { text?: string; dnp?: boolean } | undefined): boolean {
+export function isManual(override: {
+	text?: string;
+	dnp?: boolean;
+	labelRotation?: 0 | 90;
+	offsetX?: number;
+	offsetY?: number;
+	fontSize?: number;
+} | undefined): boolean {
 	if (!override)
 		return false;
-	return typeof override.text === 'string' || typeof override.dnp === 'boolean';
+	return typeof override.text === 'string'
+		|| typeof override.dnp === 'boolean'
+		|| override.labelRotation === 90
+		|| (typeof override.offsetX === 'number' && override.offsetX !== 0)
+		|| (typeof override.offsetY === 'number' && override.offsetY !== 0)
+		|| typeof override.fontSize === 'number';
 }
 
 export function placementProgress(parts: readonly { dnp: boolean; placed: boolean }[]): PlacementProgress {

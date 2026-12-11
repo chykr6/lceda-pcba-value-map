@@ -1,8 +1,10 @@
-import type { PartOverride } from './model';
-import { parseOverrides } from './protocol';
+import type { BoardMeta, PartOverride, ViewPreferences } from './model';
+import { parseOverrides, parseStoredBoardMeta, parseStoredPreferences } from './protocol';
 
 const OVERRIDE_KEY_PREFIX = 'pcba-value-map:overrides:';
 const PLACED_KEY_PREFIX = 'pcba-value-map:placed:';
+const META_KEY_PREFIX = 'pcba-value-map:meta:';
+const PREFERENCE_KEY = 'pcba-value-map:preferences';
 const LEGACY_LOCAL_PREFIX = 'pcba-value-map:';
 const MIGRATION_FLAG_PREFIX = 'pcba-value-map:migrated-ls:';
 
@@ -22,6 +24,14 @@ export function overrideStorageKey(boardKey: string): string {
 
 export function placedStorageKey(boardKey: string): string {
 	return `${PLACED_KEY_PREFIX}${boardKey}`;
+}
+
+export function boardMetaKey(boardKey: string): string {
+	return `${META_KEY_PREFIX}${boardKey}`;
+}
+
+export function preferenceStorageKey(): string {
+	return PREFERENCE_KEY;
 }
 
 export function createHostOverrideStore(): OverrideStore {
@@ -155,6 +165,54 @@ export async function saveOverridesForBoard(
 ): Promise<void> {
 	const key = overrideStorageKey(boardKey);
 	const saved = await store.set(key, overrides);
+	if (!saved)
+		throw new Error(`sys_Storage 写入失败：${key} 返回 false`);
+}
+
+export function loadPreferences(store: OverrideStore): ViewPreferences | null {
+	const key = preferenceStorageKey();
+	let current: unknown;
+	try {
+		current = store.get(key);
+	}
+	catch (error) {
+		throw new Error(`读取视图选项失败（${key}）：${errorText(error)}`);
+	}
+	try {
+		return parseStoredPreferences(current);
+	}
+	catch (error) {
+		throw new Error(`读取视图选项失败（${key}）：${errorText(error)}`);
+	}
+}
+
+export async function savePreferences(preferences: ViewPreferences, store: OverrideStore): Promise<void> {
+	const key = preferenceStorageKey();
+	const saved = await store.set(key, preferences);
+	if (!saved)
+		throw new Error(`sys_Storage 写入失败：${key} 返回 false`);
+}
+
+export function loadBoardMeta(boardKey: string, store: OverrideStore): BoardMeta {
+	const key = boardMetaKey(boardKey);
+	let current: unknown;
+	try {
+		current = store.get(key);
+	}
+	catch (error) {
+		throw new Error(`读取标题栏失败（${key}）：${errorText(error)}`);
+	}
+	try {
+		return parseStoredBoardMeta(current);
+	}
+	catch (error) {
+		throw new Error(`读取标题栏失败（${key}）：${errorText(error)}`);
+	}
+}
+
+export async function saveBoardMeta(boardKey: string, meta: BoardMeta, store: OverrideStore): Promise<void> {
+	const key = boardMetaKey(boardKey);
+	const saved = await store.set(key, meta);
 	if (!saved)
 		throw new Error(`sys_Storage 写入失败：${key} 返回 false`);
 }

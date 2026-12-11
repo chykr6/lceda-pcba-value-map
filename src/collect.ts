@@ -71,6 +71,8 @@ async function readComponent(component: IPCB_PrimitiveComponent): Promise<Compon
 		mpn: textOf(component.getState_ManufacturerId()),
 		supplierId: textOf(component.getState_SupplierId()),
 		footprint: textOf(footprint?.name),
+		footprintUuid: textOf(footprint?.uuid),
+		footprintLibraryUuid: textOf(footprint?.libraryUuid),
 		layer: component.getState_Layer() === EPCB_LayerId.BOTTOM ? 2 : 1,
 		x,
 		y,
@@ -88,6 +90,11 @@ function nearAnchor(box: BBox, x: number, y: number): boolean {
 }
 
 const geometryCache = new Map<string, Promise<ILIB_FootprintGeometry | undefined>>();
+
+/** 重新读取 PCB 前清掉封装几何缓存，避免继续使用上一轮的焊盘外形。 */
+export function clearFootprintGeometryCache(): void {
+	geometryCache.clear();
+}
 
 function loadGeometry(libraryUuid: string, uuid: string): Promise<ILIB_FootprintGeometry | undefined> {
 	const key = `${libraryUuid}:${uuid}`;

@@ -67,6 +67,8 @@ const board: BoardModel = {
 			mpn: '',
 			supplierId: '',
 			footprint: '0603',
+			footprintUuid: '',
+			footprintLibraryUuid: '',
 			layer: 1,
 			x: 100,
 			y: 100,
@@ -81,6 +83,8 @@ const board: BoardModel = {
 			mpn: 'GD32F305RBT6',
 			supplierId: '',
 			footprint: 'LQFP-64',
+			footprintUuid: '',
+			footprintLibraryUuid: '',
 			layer: 1,
 			x: 400,
 			y: 250,
@@ -95,6 +99,8 @@ const board: BoardModel = {
 			mpn: '',
 			supplierId: '',
 			footprint: 'LED0805',
+			footprintUuid: '',
+			footprintLibraryUuid: '',
 			layer: 1,
 			x: 200,
 			y: 300,
@@ -116,6 +122,10 @@ const sheet = renderSheet(board, {
 	mirrorBottom: true,
 	rotation: 0,
 	hiddenPrefixes: [],
+	pngScale: 2,
+	showTitle: false,
+	titleVersion: '',
+	titleDate: '',
 }, {});
 assert.match(sheet.svg, /10K/);
 assert.match(sheet.svg, /GD32F305RBT6/);

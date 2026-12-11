@@ -15,6 +15,21 @@ export function posePoint(point: Pt, content: BBox, pose: ViewPose): Pt {
 	return { x: turned.x + cx, y: turned.y + cy };
 }
 
+/** 平移向量：先左右镜像，再绕原点旋转。不随预览缩放变化。 */
+export function poseVector(vector: Pt, pose: ViewPose): Pt {
+	const x = pose.mirrorX ? -vector.x : vector.x;
+	return rotateQuarter(x, vector.y, pose.rotation);
+}
+
+/** poseVector 的逆变换，把当前视图上的位移换回板坐标。 */
+export function unposeVector(vector: Pt, pose: ViewPose): Pt {
+	const unrotated = rotateQuarter(vector.x, vector.y, invertQuarter(pose.rotation));
+	return {
+		x: pose.mirrorX ? -unrotated.x : unrotated.x,
+		y: unrotated.y,
+	};
+}
+
 export function poseBBox(box: BBox, content: BBox, pose: ViewPose): BBox {
 	const corners = [
 		{ x: box.minX, y: box.minY },
@@ -36,6 +51,14 @@ export function poseComponent<T extends { x: number; y: number; bbox: BBox }>(co
 		y: anchor.y,
 		bbox: poseBBox(comp.bbox, content, pose),
 	};
+}
+
+function invertQuarter(rotation: QuarterTurn): QuarterTurn {
+	if (rotation === 90)
+		return 270;
+	if (rotation === 270)
+		return 90;
+	return rotation;
 }
 
 function rotateQuarter(x: number, y: number, rotation: QuarterTurn): Pt {

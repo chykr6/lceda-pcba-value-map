@@ -1,4 +1,4 @@
-import { collectBoard } from './collect';
+import { clearFootprintGeometryCache, collectBoard } from './collect';
 import { FRAME_ID, RPC_TOPIC } from './protocol';
 import { ValueMapSession } from './session';
 import { createHostOverrideStore, createLegacyLocalStore } from './storage';
@@ -7,6 +7,8 @@ const session = new ValueMapSession({
 	store: createHostOverrideStore(),
 	legacy: createLegacyLocalStore(),
 	saveFile: (blob, filename) => eda.sys_FileSystem.saveFile(blob, filename),
+	collectBoard,
+	clearGeometryCache: clearFootprintGeometryCache,
 });
 
 let rpcRegistered = false;

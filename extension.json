@@ -3,7 +3,7 @@
 	"uuid": "0ac9d736958e42c09f11748bb0be6f2b",
 	"displayName": "贴片元件值图",
 	"description": "按元件实际位置一键生成贴片装配图，在每个元件区域标出阻值、容值或型号。未贴装的器件打叉。",
-	"version": "1.0.2",
+	"version": "1.0.3",
 	"publisher": "local",
 	"engines": {
 		"eda": "^3.2.0"
