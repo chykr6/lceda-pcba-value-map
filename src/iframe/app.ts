@@ -1,7 +1,7 @@
 import type { PartView, PngScale, QuarterTurn, RenderOptions, SheetView, Side } from '../model';
 import type { RpcReply } from '../protocol';
 import type { Camera, ViewAnchor } from '../viewport';
-import { batchRejection, describeBatch } from '../batch';
+import { batchChanges, batchRejection, describeBatch } from '../batch';
 import { partMatchesListFilter } from '../filter';
 import { groupCheckVisual, groupCountLabel, highlightTargets, progressLabel } from '../group';
 import { NUDGE_MIL, nudgeOffset } from '../label-adjust';
@@ -35,7 +35,7 @@ const printRoot = mustElement('printRoot');
 
 const optionIds = ['side', 'mode', 'markDnp', 'appendRating', 'showNote', 'showDesignator', 'minFont', 'mirrorBottom', 'rotation', 'hideTp', 'hideH', 'pngScale', 'showTitle', 'titleVersion', 'titleDate'] as const;
 const rpcButtonIds = ['svgBtn', 'pngBtn', 'printBtn', 'reloadBtn', 'resetBtn', 'savePart', 'clearPart', 'clearLayout', 'batchValueApply', 'batchValueClear', 'batchFootprintApply', 'batchFootprintClear'] as const;
-const editorFieldIds = ['editorText', 'editorDnp', 'labelRotation', 'offsetX', 'offsetY', 'labelFont', 'batchText', 'batchDnp', 'batchHidden'] as const;
+const editorFieldIds = ['editorText', 'editorDnp', 'labelRotation', 'offsetX', 'offsetY', 'labelFont', 'batchChangeText', 'batchChangeDnp', 'batchHidden'] as const;
 
 let view: SheetView | null = null;
 let options: RenderOptions | null = null;
@@ -103,7 +103,7 @@ function setStatus(text: string, kind?: 'err' | 'warn'): void {
 
 function setControlsEnabled(enabled: boolean): void {
 	for (const id of optionIds)
-		(mustElement(id) as HTMLInputElement | HTMLSelectElement).disabled = !enabled;
+		(mustElement(id) as HTMLInputElement | HTMLSelectElement).disabled = !enabled || busy;
 	for (const id of ['search', 'filterMissing', 'filterDnp', 'filterManual'] as const)
 		mustInput(id).disabled = !enabled;
 	for (const id of rpcButtonIds)
@@ -111,12 +111,12 @@ function setControlsEnabled(enabled: boolean): void {
 	for (const id of ['fitBtn', 'zoom100Btn', 'zoomInBtn', 'zoomOutBtn', 'clearBtn'] as const)
 		mustButton(id).disabled = !view;
 	for (const id of editorFieldIds)
-		(mustElement(id) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement).disabled = !enabled;
+		(mustElement(id) as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement).disabled = !enabled || busy;
 	for (const id of ['nudgeLeft', 'nudgeRight', 'nudgeUp', 'nudgeDown'] as const)
 		mustButton(id).disabled = !enabled || busy;
 	for (const node of Array.from(document.querySelectorAll('input[name="batchScope"]'))) {
 		if (node instanceof HTMLInputElement)
-			node.disabled = !enabled;
+			node.disabled = !enabled || busy;
 	}
 	retryBtn.hidden = !retryAction;
 	retryBtn.disabled = busy;
@@ -154,8 +154,6 @@ function optionValue(): RenderOptions {
 }
 
 function fillOptions(options: RenderOptions): void {
-	if (document.activeElement?.closest('.toolbar'))
-		return;
 	mustSelect('side').value = options.side;
 	mustSelect('mode').value = options.mode;
 	mustInput('markDnp').checked = options.markDnp;
@@ -169,10 +167,8 @@ function fillOptions(options: RenderOptions): void {
 	mustInput('hideH').checked = options.hiddenPrefixes.includes('H');
 	mustSelect('pngScale').value = String(options.pngScale);
 	mustInput('showTitle').checked = options.showTitle;
-	if (document.activeElement !== mustInput('titleVersion'))
-		mustInput('titleVersion').value = options.titleVersion;
-	if (document.activeElement !== mustInput('titleDate'))
-		mustInput('titleDate').value = options.titleDate;
+	mustInput('titleVersion').value = options.titleVersion;
+	mustInput('titleDate').value = options.titleDate;
 	extraPrefixes = options.hiddenPrefixes.filter(prefix => prefix !== 'TP' && prefix !== 'H');
 }
 
@@ -718,6 +714,11 @@ function syncBatch(): void {
 	const box = mustElement('batch');
 	const valueSummary = mustElement('batchValueSummary');
 	const footprintSummary = mustElement('batchFootprintSummary');
+	const changeText = mustInput('batchChangeText').checked;
+	const changeDnp = mustInput('batchChangeDnp').checked;
+	const hasChanges = changeText || changeDnp;
+	mustTextArea('batchText').disabled = !ready || busy || !changeText;
+	mustInput('batchDnp').disabled = !ready || busy || !changeDnp;
 	if (!view || !options) {
 		box.hidden = true;
 		return;
@@ -739,7 +740,7 @@ function syncBatch(): void {
 		const rejection = batchRejection(view.parts, { by: 'value', key: valueKey, scope, includeHidden, side }, described);
 		valueSummary.textContent = rejection ? `${described.summary}。${rejection}` : described.summary;
 		const enabled = !rejection && described.ids.length > 0 && !busy && ready;
-		mustButton('batchValueApply').disabled = !enabled;
+		mustButton('batchValueApply').disabled = !enabled || !hasChanges;
 		mustButton('batchValueClear').disabled = !enabled;
 		if (enabled) {
 			mustButton('batchValueApply').textContent = `按同值写回这 ${described.ids.length} 颗`;
@@ -756,7 +757,7 @@ function syncBatch(): void {
 	const rejection = batchRejection(view.parts, { by: 'footprint', key: part.footprintKey, scope, includeHidden, side }, described);
 	footprintSummary.textContent = `${part.footprintLabel}。${rejection ? `${described.summary}。${rejection}` : described.summary}`;
 	const enabled = !rejection && described.ids.length > 0 && !busy && ready;
-	mustButton('batchFootprintApply').disabled = !enabled;
+	mustButton('batchFootprintApply').disabled = !enabled || !hasChanges;
 	mustButton('batchFootprintClear').disabled = !enabled;
 	if (enabled) {
 		mustButton('batchFootprintApply').textContent = `按同封装写回这 ${described.ids.length} 颗`;
@@ -883,8 +884,17 @@ function batchPayload(by: 'value' | 'footprint', op: 'batchOverride' | 'clearBat
 		includeHidden: mustInput('batchHidden').checked,
 	};
 	if (op === 'batchOverride') {
-		request.text = mustTextArea('batchText').value;
-		request.dnp = mustInput('batchDnp').checked;
+		const changes = batchChanges({
+			changeText: mustInput('batchChangeText').checked,
+			text: mustTextArea('batchText').value,
+			changeDnp: mustInput('batchChangeDnp').checked,
+			dnp: mustInput('batchDnp').checked,
+		});
+		if (!Object.keys(changes).length) {
+			setStatus('请先选择要批量修改的字段。', 'err');
+			return null;
+		}
+		Object.assign(request, changes);
 	}
 	return request;
 }
@@ -929,6 +939,8 @@ mustButton('printBtn').addEventListener('click', printA4);
 for (const [id, direction] of [['nudgeLeft', 'left'], ['nudgeRight', 'right'], ['nudgeUp', 'up'], ['nudgeDown', 'down']] as const)
 	mustButton(id).addEventListener('click', () => nudge(direction));
 mustInput('batchHidden').addEventListener('change', syncBatch);
+mustInput('batchChangeText').addEventListener('change', syncBatch);
+mustInput('batchChangeDnp').addEventListener('change', syncBatch);
 for (const node of Array.from(document.querySelectorAll('input[name="batchScope"]')))
 	node.addEventListener('change', syncBatch);
 mustButton('batchValueApply').addEventListener('click', () => {

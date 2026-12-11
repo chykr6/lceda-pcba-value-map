@@ -1,7 +1,7 @@
 import type { BoardModel, ComponentModel, RenderOptions } from './model';
 import type { ViewPose } from './view-transform';
 import assert from 'node:assert/strict';
-import { describeBatch, footprintIdentity } from './batch';
+import { batchChanges, describeBatch, footprintIdentity } from './batch';
 import { nudgeOffset, offsetToScreen } from './label-adjust';
 import { pngPixelSize, pngWithIHDR, readPngSize } from './png';
 import { composeA4Document, drawingFrameMm, fitContain } from './print';
@@ -92,6 +92,11 @@ const poses: ViewPose[] = [
 	{ mirrorX: true, rotation: 180 },
 	{ mirrorX: true, rotation: 270 },
 ];
+
+assert.deepEqual(batchChanges({ changeText: false, text: '', changeDnp: true, dnp: true }), { dnp: true });
+assert.deepEqual(batchChanges({ changeText: true, text: 'NEW', changeDnp: false, dnp: false }), { text: 'NEW' });
+assert.deepEqual(batchChanges({ changeText: true, text: '', changeDnp: false, dnp: false }), { text: '' });
+assert.deepEqual(batchChanges({ changeText: false, text: 'UNUSED', changeDnp: false, dnp: true }), {});
 
 for (const pose of poses) {
 	const sample = { x: 12, y: -7 };
@@ -285,6 +290,32 @@ for (const pose of poses) {
 	const probe = pngWithIHDR(60, 30);
 	assert.deepEqual(readPngSize(probe), { width: 60, height: 30 });
 	assert.throws(() => readPngSize(Uint8Array.of(1, 2, 3)), /PNG/);
+}
+
+/** 页面必须包含板外标签；原板到标签的相对位移仍按 mil 换算。 */
+{
+	const sample = board([component({ id: 'r1', designator: 'R1', x: 100, y: 100 })]);
+	const plain = renderSheet(sample, options(), {});
+	for (const offset of [{ x: 500, y: 0 }, { x: -500, y: 0 }, { x: 0, y: 500 }, { x: 0, y: -500 }]) {
+		for (const labelRotation of [0, 90] as const) {
+			const moved = renderSheet(sample, options(), { r1: { text: 'WWWW', offsetX: offset.x, offsetY: offset.y, labelRotation, fontSize: 36 } });
+			assert.ok(moved.width > plain.width || moved.height > plain.height);
+			const page = moved.pages[0]!;
+			const label = labelPoint(page.svg, 'r1');
+			const halfW = labelRotation === 90 ? 36 * 1.16 / 2 : 4 * 36 / 2;
+			const halfH = labelRotation === 90 ? 4 * 36 / 2 : 36 * 1.16 / 2;
+			assert.ok(label.x - halfW > 0 && label.x + halfW < page.width, `标签 X ${label.x} 应在页面 ${page.width} 内`);
+			assert.ok(label.y - halfH >= 26 && label.y + halfH < page.height, `标签 Y ${label.y} 应在页面 ${page.height} 内且不能盖住面别标题`);
+			const rect = partGroup(page.svg, 'r1').match(/<rect x="([^"]+)" y="([^"]+)" width="([^"]+)" height="([^"]+)"/)!;
+			const home = { x: Number(rect[1]) + Number(rect[3]) / 2, y: Number(rect[2]) + Number(rect[4]) / 2 };
+			const delta = manualLabelShift(sample.paths, sample.components, { mirrorX: false, rotation: 0 }, offset);
+			near(label.x - home.x, delta.x, 0.05);
+			near(label.y - home.y, delta.y, 0.05);
+			const html = composeA4Document(moved.pages, null);
+			assert.match(html, new RegExp(`viewBox="0 0 ${page.width} `));
+			assert.deepEqual(pngPixelSize(moved.width, moved.height, 3), { width: Math.round(moved.width * 3), height: Math.round(moved.height * 3) });
+		}
+	}
 }
 
 console.log('adjust checks passed');

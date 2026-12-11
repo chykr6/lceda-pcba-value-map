@@ -114,15 +114,16 @@ export function renderSheet(
 		};
 	}
 
-	const header = documentHeader(board.name, options, resolvedTitleDate);
+	const builtPanels = panels.map(panel => ({ panel, built: layoutPanel(panel, options, partById) }));
+	const width = Math.max(...builtPanels.map(({ built }) => built.width));
+	const header = documentHeader(board.name, options, resolvedTitleDate, width);
 	cursor = header.height;
-	for (const panel of panels) {
-		const built = layoutPanel(panel, options, partById);
+	for (const { panel, built } of builtPanels) {
 		pages.push({
 			side: panel.side,
 			sideLabel: panel.side === 'bottom' ? '底层' : '顶层',
-			svg: standaloneSvg(built.body, built.height),
-			width: PAGE_W,
+			svg: standaloneSvg(built.body, built.width, built.height),
+			width: built.width,
 			height: built.height,
 		});
 		chunks.push(shiftSvg(built.body, cursor));
@@ -133,7 +134,7 @@ export function renderSheet(
 	const cross = options.markDnp ? '不贴装的器件已打叉。' : '当前未绘制不贴装打叉。';
 	const footer = `红字是元件值或型号，不是位号。${cross}本页 ${shown} 个，不贴装 ${dnpCount} 个，缺值 ${missing} 个。`;
 	const svg = [
-		`<svg xmlns="http://www.w3.org/2000/svg" width="${PAGE_W}" height="${num(height)}" viewBox="0 0 ${PAGE_W} ${num(height)}" preserveAspectRatio="xMidYMid meet">`,
+		`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${num(height)}" viewBox="0 0 ${width} ${num(height)}" preserveAspectRatio="xMidYMid meet">`,
 		`<rect width="100%" height="100%" fill="#ffffff"/>`,
 		header.svg,
 		chunks.join(''),
@@ -143,7 +144,7 @@ export function renderSheet(
 
 	return {
 		svg,
-		width: PAGE_W,
+		width,
 		height,
 		parts,
 		summary: { shown, dnp: dnpCount, missing, top, bottom },
@@ -244,11 +245,12 @@ export function contentBounds(paths: Pt[][], comps: Array<{ bbox: BBox }>): BBox
 	return { minX, minY, maxX, maxY };
 }
 
-function layoutPanel(panel: Panel, options: RenderOptions, partById: Map<string, PartView>): { body: string; height: number } {
+function layoutPanel(panel: Panel, options: RenderOptions, partById: Map<string, PartView>): { body: string; width: number; height: number } {
 	const box = contentBounds(panel.paths, panel.comps);
 	if (!box) {
 		return {
 			body: `<text x="${MARGIN}" y="36" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="13" fill="#666">${esc(panel.title)}：这一面没有元件</text>`,
+			width: PAGE_W,
 			height: 56,
 		};
 	}
@@ -260,8 +262,18 @@ function layoutPanel(panel: Panel, options: RenderOptions, partById: Map<string,
 	const placed = panel.comps.map(comp => placeOne(comp, requirePart(partById, comp.id), options, project));
 	separateLabels(placed);
 	applyManualOffsets(placed, panel.pose, frame.scale);
+	const fitted = fitPanelContent(placed, drawH);
+	for (const item of placed) {
+		item.x += fitted.dx;
+		item.y += fitted.dy;
+		item.cx += fitted.dx;
+		item.cy += fitted.dy;
+	}
 
-	const paths = panel.paths.map(path => drawPath(path, project)).join('');
+	const paths = panel.paths.map(path => drawPath(path, (x, y) => {
+		const point = project(x, y);
+		return { x: point.x + fitted.dx, y: point.y + fitted.dy };
+	})).join('');
 	const partsSvg = [...placed].sort((a, b) => (b.w * b.h) - (a.w * a.h)).map(drawPart).join('');
 	const body = [
 		`<text x="${MARGIN}" y="16" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="13" font-weight="700" fill="#5b2fd6">${esc(panel.title)}</text>`,
@@ -270,7 +282,37 @@ function layoutPanel(panel: Panel, options: RenderOptions, partById: Map<string,
 		partsSvg,
 		`</g>`,
 	].join('');
-	return { body, height: 26 + drawH + 18 };
+	return { body, width: fitted.width, height: fitted.height };
+}
+
+/** 在保持板坐标比例的前提下，把最终文字、旋转和描边都放进页面。 */
+function fitPanelContent(items: Placed[], drawH: number): { dx: number; dy: number; width: number; height: number } {
+	let minX = MARGIN;
+	let minY = 26;
+	let maxX = PAGE_W - MARGIN;
+	let maxY = 26 + drawH;
+	for (const item of items) {
+		// 字体由宿主提供，按一字一 em 留出边界，涵盖 W 等宽字形。
+		const textW = Math.max(item.lw, ...item.lines.map(line => Array.from(line).length * item.fs));
+		const textH = item.lh;
+		const halo = Math.max(2, item.fs * 0.22) + 2;
+		const hw = (item.labelRotation === 90 ? textH : textW) / 2 + halo;
+		const hh = (item.labelRotation === 90 ? textW : textH) / 2 + halo;
+		minX = Math.min(minX, item.x - 1, item.cx - hw);
+		minY = Math.min(minY, item.y - 1, item.cy - hh);
+		maxX = Math.max(maxX, item.x + item.w + 1, item.cx + hw);
+		maxY = Math.max(maxY, item.y + item.h + 1, item.cy + hh);
+		if (item.showRef && item.h >= 26)
+			maxX = Math.max(maxX, item.x + 2 + Array.from(item.comp.designator).length * 8);
+	}
+	const dx = MARGIN - minX;
+	const dy = 26 - minY;
+	return {
+		dx,
+		dy,
+		width: Math.max(PAGE_W, Math.ceil(maxX + dx + MARGIN)),
+		height: maxY + dy + 18,
+	};
 }
 
 export function projectBoardPoint(x: number, y: number, box: BBox): Pt {
@@ -530,7 +572,7 @@ function emptySvg(name: string, message: string): string {
 	return `<svg xmlns="http://www.w3.org/2000/svg" width="${PAGE_W}" height="160" viewBox="0 0 ${PAGE_W} 160" preserveAspectRatio="xMidYMid meet"><rect width="100%" height="100%" fill="#fff"/><text x="40" y="40" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="16" font-weight="700">${esc(name)}</text><text x="40" y="72" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="14" fill="#666">${esc(message)}</text></svg>`;
 }
 
-function documentHeader(boardName: string, options: RenderOptions, date: string): { svg: string; height: number } {
+function documentHeader(boardName: string, options: RenderOptions, date: string, width: number): { svg: string; height: number } {
 	if (!options.showTitle) {
 		return {
 			svg: `<text x="${MARGIN}" y="22" font-family="Microsoft YaHei, Segoe UI, sans-serif" font-size="15" font-weight="700" fill="#222">${esc(boardName)}  贴片元件值图</text>`,
@@ -551,7 +593,7 @@ function documentHeader(boardName: string, options: RenderOptions, date: string)
 	}).join('');
 	const height = 24 + rows.length * 16 + 10;
 	return {
-		svg: `<rect x="${MARGIN}" y="8" width="${PAGE_W - MARGIN * 2}" height="${height - 14}" fill="#ffffff" stroke="#222" stroke-width="1"/>${lines}`,
+		svg: `<rect x="${MARGIN}" y="8" width="${width - MARGIN * 2}" height="${height - 14}" fill="#ffffff" stroke="#222" stroke-width="1"/>${lines}`,
 		height,
 	};
 }
@@ -564,9 +606,9 @@ function sheetSideLabel(side: Side): string {
 	return '顶层';
 }
 
-function standaloneSvg(body: string, height: number): string {
+function standaloneSvg(body: string, width: number, height: number): string {
 	return [
-		`<svg xmlns="http://www.w3.org/2000/svg" width="${PAGE_W}" height="${num(height)}" viewBox="0 0 ${PAGE_W} ${num(height)}" preserveAspectRatio="xMidYMid meet">`,
+		`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${num(height)}" viewBox="0 0 ${width} ${num(height)}" preserveAspectRatio="xMidYMid meet">`,
 		`<rect width="100%" height="100%" fill="#ffffff"/>`,
 		body,
 		`</svg>`,

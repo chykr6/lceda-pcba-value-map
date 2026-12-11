@@ -49,12 +49,15 @@
 			.main { flex: 1; display: flex; min-height: 0; }
 			.side {
 				width: 340px;
+				flex: 0 0 340px;
 				background: #fff;
 				border-right: 1px solid #ddd;
 				display: flex;
 				flex-direction: column;
 				min-height: 0;
+				overflow-y: auto;
 			}
+			.side > * { flex-shrink: 0; }
 			.progress {
 				padding: 8px 10px 0;
 				font-size: 13px;
@@ -66,7 +69,7 @@
 			.filters { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 8px; }
 			.filters label { font-size: 12px; display: flex; align-items: center; gap: 4px; }
 			.filters input[type="search"] { flex: 1 1 120px; }
-			.list { flex: 1; overflow: auto; }
+			.list { flex: 0 0 auto; min-height: 140px; max-height: 30vh; overflow: auto; }
 			.group, .member {
 				display: grid;
 				grid-template-columns: 22px 1fr;
@@ -212,8 +215,10 @@
 						<label><input type="radio" name="batchScope" value="board" /> 全板</label>
 						<label title="不勾选时，被隐藏的 TP/H 不在这批里面。"><input id="batchHidden" type="checkbox" /> 包含隐藏器件</label>
 					</div>
-					<textarea id="batchText" placeholder="批量显示文字"></textarea>
-					<label style="font-size: 12px;"><input id="batchDnp" type="checkbox" /> 这批不贴装</label>
+					<label><input id="batchChangeText" type="checkbox" /> 修改显示文字</label>
+					<textarea id="batchText" placeholder="仅勾选「修改显示文字」时写入；留空会清空文字" disabled></textarea>
+					<label><input id="batchChangeDnp" type="checkbox" /> 修改不贴装状态</label>
+					<label style="font-size: 12px;"><input id="batchDnp" type="checkbox" disabled /> 这批不贴装</label>
 					<div class="actions">
 						<button id="batchValueApply" type="button">按同值写回</button>
 						<button id="batchValueClear" type="button">恢复这批同值的文字和不贴装</button>

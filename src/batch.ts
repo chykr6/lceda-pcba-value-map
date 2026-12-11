@@ -1,8 +1,16 @@
-import type { Side } from './model';
+import type { PartOverride, Side } from './model';
 
 export type BatchBy = 'value' | 'footprint';
 
 export type BatchScope = 'current-side' | 'board';
+
+/** 只发送用户明确选择修改的字段；空文字也可以是一次有意清空。 */
+export function batchChanges(input: { changeText: boolean; text: string; changeDnp: boolean; dnp: boolean }): Pick<PartOverride, 'text' | 'dnp'> {
+	return {
+		...(input.changeText ? { text: input.text } : {}),
+		...(input.changeDnp ? { dnp: input.dnp } : {}),
+	};
+}
 
 export interface FootprintSource {
 	id: string;

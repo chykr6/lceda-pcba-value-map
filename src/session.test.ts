@@ -1,6 +1,7 @@
 import type { BoardModel, PartOverride } from './model';
 import type { LegacyLocalStore, OverrideStore } from './storage';
 import assert from 'node:assert/strict';
+import { batchChanges } from './batch';
 import { pngPixelSize, pngWithIHDR } from './png';
 import { ValueMapSession } from './session';
 import { boardMetaKey, overrideStorageKey, placedStorageKey, preferenceStorageKey } from './storage';
@@ -669,6 +670,26 @@ function b64(bytes: Uint8Array): string {
 	const placed = store.get(placedStorageKey('batch'));
 	assert.ok(Array.isArray(placed));
 	assert.equal(placed.includes('r1'), true);
+}
+
+/** 界面只勾选 DNP 或文字时，批量操作必须保留另一字段。 */
+{
+	const session = sessionOf(new MemoryStore());
+	const board = demoBoard('batch-fields');
+	board.components[1] = { ...board.components[0]!, id: 'r2', designator: 'R2' };
+	await session.openBoard(board);
+	const handshake = await session.handleRaw({ op: 'handshake' });
+	assert.ok(handshake.ok);
+	const target = { op: 'batchOverride', by: 'value', key: handshake.view.parts[0]!.groupKey, scope: 'board', includeHidden: true };
+	const crossed = await session.handleRaw(bound(1, { ...target, ...batchChanges({ changeText: false, text: '', changeDnp: true, dnp: true }) }));
+	assert.ok(crossed.ok);
+	assert.ok(crossed.view.parts.every(part => part.text === '10K' && part.dnp));
+	const renamed = await session.handleRaw(bound(1, { ...target, ...batchChanges({ changeText: true, text: 'NEW', changeDnp: false, dnp: false }) }));
+	assert.ok(renamed.ok);
+	assert.ok(renamed.view.parts.every(part => part.text === 'NEW' && part.dnp));
+	const uncrossed = await session.handleRaw(bound(1, { ...target, ...batchChanges({ changeText: false, text: '', changeDnp: true, dnp: false }) }));
+	assert.ok(uncrossed.ok);
+	assert.ok(uncrossed.view.parts.every(part => part.text === 'NEW' && !part.dnp));
 }
 
 /** 重新读取同一块板保留现存修改和已贴；失败或切板不能把旧图纸写到新板。 */
