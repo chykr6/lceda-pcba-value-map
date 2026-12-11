@@ -798,5 +798,6 @@ window.addEventListener('resize', () => {
 	applyTransform();
 });
 
+document.documentElement.dataset.valueMapStarted = 'true';
 setControlsEnabled(false);
 void connect();

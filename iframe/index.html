@@ -5,6 +5,7 @@
 		<title>贴片元件值图</title>
 		<style>
 			* { box-sizing: border-box; }
+			[hidden] { display: none !important; }
 			html, body { margin: 0; height: 100%; }
 			body {
 				font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
@@ -135,7 +136,7 @@
 			<button id="pngBtn" type="button">导出 PNG</button>
 			<button id="resetBtn" type="button">清除手工修改</button>
 			<button id="retryBtn" type="button" hidden>重试</button>
-			<div class="status" id="status">正在连接宿主…</div>
+			<div class="status" id="status">正在加载预览脚本…</div>
 		</div>
 		<div class="toolbar">
 			<label title="关闭后底层按顶层同一方向查看。默认从背面看。"><input id="mirrorBottom" type="checkbox" checked /> 底层从背面看</label>
@@ -180,6 +181,29 @@
 				<div class="stage" id="stage"><div class="empty">等待与扩展主线程握手…</div></div>
 			</div>
 		</div>
-		<script src="./app.js"></script>
+		<script>
+			(() => {
+				function showStartupError(message) {
+					const status = document.getElementById('status');
+					status.textContent = `预览启动失败：${message}`;
+					status.className = 'status err';
+					document.getElementById('stage').textContent = `预览启动失败：${message}。请重新导入最新扩展包后打开预览。`;
+					for (const control of document.querySelectorAll('button, input, select, textarea'))
+						control.disabled = true;
+				}
+
+				window.addEventListener('error', (event) => {
+					if (event.target instanceof HTMLScriptElement)
+						showStartupError(`无法加载脚本 ${event.target.getAttribute('src')}`);
+					else if (event.message)
+						showStartupError(event.message);
+				}, true);
+				window.addEventListener('load', () => {
+					if (document.documentElement.dataset.valueMapStarted !== 'true')
+						showStartupError('预览脚本未完成初始化');
+				});
+			})();
+		</script>
+		<script src="/iframe/app.js"></script>
 	</body>
 </html>
