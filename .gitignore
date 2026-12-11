@@ -3,8 +3,10 @@
 !/.vscode/settings.json
 /coverage/
 /dist/
+/dist-test/
 /node_modules/
 /build/label-test.cjs
+/build/dist/
 /.eslintcache
 debug.log
 *.log

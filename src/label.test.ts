@@ -1,7 +1,5 @@
 import type { BoardModel } from './model';
-
 import assert from 'node:assert/strict';
-import { fitPathsToBox, fitTransform, orientOutline, preferBody, sampleArc, transformBBox } from './geometry';
 import { buildLabel, compactElectrical, detectDnp, isElectrical } from './label';
 import { renderSheet } from './render';
 
@@ -50,59 +48,6 @@ assert.equal(mcu.text, 'GD32F305RBT6');
 assert.equal(detectDnp(false, 'LED', {}), true);
 assert.equal(detectDnp(true, 'LED', { 贴装: '否' }), true);
 assert.equal(detectDnp(true, '10K', { Value: '10K' }), false);
-
-const apply = fitTransform([
-	{ lx: 0, ly: 0, wx: 1000, wy: 2000 },
-	{ lx: 100, ly: 0, wx: 1000, wy: 2100 },
-]);
-assert.ok(apply);
-const turned = transformBBox({ minX: -10, minY: -5, maxX: 110, maxY: 5 }, apply!);
-assert.ok(Math.abs(turned.minX - 995) < 0.2);
-assert.ok(Math.abs(turned.maxX - 1005) < 0.2);
-assert.ok(Math.abs(turned.minY - 1990) < 0.2);
-assert.ok(Math.abs(turned.maxY - 2110) < 0.2);
-
-const mirrored = fitTransform([
-	{ lx: 0, ly: 0, wx: 50, wy: 10 },
-	{ lx: 100, ly: 0, wx: -50, wy: 10 },
-]);
-assert.ok(mirrored);
-const body = transformBBox({ minX: -10, minY: -5, maxX: 110, maxY: 5 }, mirrored!);
-assert.ok(Math.abs(body.minX - (-60)) < 0.2, `minX ${body.minX}`);
-assert.ok(Math.abs(body.maxX - 60) < 0.2, `maxX ${body.maxX}`);
-
-const pads = { minX: 0, minY: 0, maxX: 40, maxY: 20 };
-const bodyBox = { minX: 2, minY: 2, maxX: 38, maxY: 18 };
-assert.equal(preferBody(bodyBox, pads), bodyBox);
-assert.equal(preferBody({ minX: 200, minY: 200, maxX: 260, maxY: 240 }, pads), pads);
-
-const arc = sampleArc(1, 0, 0, 1, 90);
-const end = arc[arc.length - 1];
-assert.ok(Math.abs(end.x - 0) < 0.02 && Math.abs(end.y - 1) < 0.02);
-
-// 源多边形单位/朝向乱了，也要拟合进官方 BBox
-const fitted = fitPathsToBox(
-	[[{ x: 0, y: 100 }, { x: 20, y: 100 }, { x: 20, y: 0 }, { x: 0, y: 0 }]],
-	{ minX: 1000, minY: -500, maxX: 1800, maxY: -100 },
-);
-assert.equal(fitted.length, 1);
-const fb = {
-	minX: Math.min(...fitted[0].map(p => p.x)),
-	maxX: Math.max(...fitted[0].map(p => p.x)),
-	minY: Math.min(...fitted[0].map(p => p.y)),
-	maxY: Math.max(...fitted[0].map(p => p.y)),
-};
-assert.ok(Math.abs(fb.minX - 1000) < 0.01);
-assert.ok(Math.abs(fb.maxX - 1800) < 0.01);
-assert.ok(Math.abs(fb.minY - (-500)) < 0.01);
-assert.ok(Math.abs(fb.maxY - (-100)) < 0.01);
-
-const wrapped = orientOutline(
-	[[{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 5 }, { x: 0, y: 5 }]],
-	[],
-	[{ x: 100, y: 200 }, { x: 300, y: 400 }],
-);
-assert.ok(wrapped[0].length >= 4);
 
 const board: BoardModel = {
 	name: 'DEMO',

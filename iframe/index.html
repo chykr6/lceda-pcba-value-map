@@ -42,7 +42,9 @@
 			}
 			button.primary { background: #d40000; color: #fff; border-color: #d40000; }
 			button:disabled { opacity: 0.5; cursor: default; }
-			.status { margin-left: auto; font-size: 12px; color: #555; }
+			.status { margin-left: auto; font-size: 12px; color: #555; max-width: 420px; text-align: right; }
+			.status.err { color: #b00020; }
+			.status.warn { color: #8a5a00; }
 			.main { flex: 1; display: flex; min-height: 0; }
 			.side {
 				width: 280px;
@@ -104,7 +106,8 @@
 			<button id="svgBtn" class="primary" type="button">导出 SVG</button>
 			<button id="pngBtn" type="button">导出 PNG</button>
 			<button id="resetBtn" type="button">清除手工修改</button>
-			<div class="status" id="status">正在读取 PCB…</div>
+			<button id="retryBtn" type="button" hidden>重试</button>
+			<div class="status" id="status">正在连接宿主…</div>
 		</div>
 		<div class="main">
 			<aside class="side">
@@ -119,13 +122,12 @@
 						<button id="clearPart" type="button">恢复自动</button>
 					</div>
 				</div>
-				<div class="hint">点图上的框或左侧列表，改掉自动文字。改动能记在这台电脑上。</div>
+				<div class="hint">点图上的框或左侧列表，改掉自动文字。改动保存在扩展 sys_Storage，按 PCB 隔离。</div>
 			</aside>
-			<div class="sheet" id="sheet"><div class="empty">正在生成图纸…</div></div>
+			<div class="sheet" id="sheet"><div class="empty">等待与扩展主线程握手…</div></div>
 		</div>
 		<script>
-			const CHANNEL = 'pcba-value-map-v1';
-			const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(CHANNEL);
+			const RPC_TOPIC = 'pcba-value-map.rpc';
 			const sheet = document.getElementById('sheet');
 			const list = document.getElementById('list');
 			const status = document.getElementById('status');
@@ -133,9 +135,37 @@
 			const editorTitle = document.getElementById('editorTitle');
 			const editorText = document.getElementById('editorText');
 			const editorDnp = document.getElementById('editorDnp');
+			const retryBtn = document.getElementById('retryBtn');
+			const actionButtons = [
+				document.getElementById('svgBtn'),
+				document.getElementById('pngBtn'),
+				document.getElementById('resetBtn'),
+				document.getElementById('savePart'),
+				document.getElementById('clearPart'),
+			];
+
 			let view = null;
 			let selected = '';
-			let saveTimer = 0;
+			let ready = false;
+			let busy = false;
+			let lastError = '';
+			let retryAction = null;
+			let sessionGeneration = null;
+
+			function setStatus(text, kind) {
+				status.textContent = text;
+				status.className = 'status' + (kind ? ' ' + kind : '');
+			}
+
+			function setControlsEnabled(enabled) {
+				for (const id of ['side', 'mode', 'markDnp', 'appendRating', 'showNote', 'showDesignator', 'minFont', 'search']) {
+					document.getElementById(id).disabled = !enabled;
+				}
+				for (const button of actionButtons)
+					button.disabled = !enabled || busy;
+				retryBtn.hidden = !retryAction;
+				retryBtn.disabled = busy;
+			}
 
 			function optionValue() {
 				return {
@@ -149,22 +179,78 @@
 				};
 			}
 
-			function post(message) {
-				channel?.postMessage(message);
+			function requireBus() {
+				const edaObj = typeof eda !== 'undefined' ? eda : (window.eda || null);
+				if (!edaObj || !edaObj.sys_MessageBus || typeof edaObj.sys_MessageBus.rpcCall !== 'function') {
+					throw new Error('IFrame 未注入 eda.sys_MessageBus.rpcCall。请确认在嘉立创 EDA 扩展窗口内打开，而不是直接用浏览器打开本页。');
+				}
+				return edaObj;
+			}
+
+			async function rpc(message, timeoutMs) {
+				const edaObj = requireBus();
+				const request = message.op === 'handshake'
+					? message
+					: { ...message, sessionGeneration };
+				return edaObj.sys_MessageBus.rpcCall(RPC_TOPIC, request, timeoutMs || 30000);
+			}
+
+			function applyReply(reply, okStatus, failedRequest) {
+				if (!reply || typeof reply !== 'object')
+					throw new Error('宿主返回空响应');
+				if (reply.view)
+					applyView(reply);
+				if (reply.ok === false) {
+					lastError = reply.error || '未知错误';
+					const canRetry = reply.code === 'STORAGE_FAILED' || reply.code === 'NO_BOARD' || reply.code === 'SAVE_FAILED';
+					retryAction = canRetry ? () => {
+						if (reply.code === 'STORAGE_FAILED')
+							return callHost({ op: 'retrySaveOverrides' }, '手工修改已保存');
+						if (reply.code === 'SAVE_FAILED' && failedRequest && failedRequest.op === 'export')
+							return callHost(failedRequest, '已重试保存请求');
+						return connect();
+					} : null;
+					if (reply.code === 'NO_BOARD') {
+						sessionGeneration = null;
+						ready = false;
+					}
+					setStatus(lastError, 'err');
+					setControlsEnabled(ready);
+					return false;
+				}
+				if (!Number.isSafeInteger(reply.sessionGeneration) || reply.sessionGeneration < 1)
+					throw new Error('宿主握手响应缺少有效的会话标识');
+				sessionGeneration = reply.sessionGeneration;
+				lastError = '';
+				retryAction = null;
+				ready = true;
+				if (reply.overridesSaved === false) {
+					setStatus('图纸已更新，但手工修改尚未写入存储', 'warn');
+				}
+				else if (reply.exportResult) {
+					setStatus(`已发起保存请求：${reply.exportResult.filename}（宿主不反馈是否落盘或取消）`, 'warn');
+				}
+				else if (okStatus) {
+					setStatus(okStatus);
+				}
+				else {
+					const summary = (reply.view && reply.view.summary) || {};
+					const other = summary.top && summary.bottom
+						? `顶层 ${summary.top}，底层 ${summary.bottom}`
+						: '';
+					setStatus(`就绪。显示 ${summary.shown || 0} 个，打叉 ${summary.dnp || 0}，缺值 ${summary.missing || 0}${other ? '。' + other : ''}`);
+				}
+				setControlsEnabled(true);
+				return true;
 			}
 
 			function applyView(packet) {
-				if (!packet || packet.type !== 'view' || !packet.view)
+				if (!packet || !packet.view)
 					return;
 				view = packet.view;
 				if (packet.options)
 					fillOptions(packet.options);
 				sheet.innerHTML = view.svg;
-				const summary = view.summary || {};
-				const other = summary.top && summary.bottom
-					? `顶层 ${summary.top}，底层 ${summary.bottom}`
-					: '';
-				status.textContent = `显示 ${summary.shown || 0} 个，打叉 ${summary.dnp || 0}，缺值 ${summary.missing || 0}${other ? '。' + other : ''}`;
 				renderList();
 				const svg = sheet.querySelector('svg');
 				if (svg) {
@@ -258,8 +344,71 @@
 				}
 			}
 
+			async function callHost(message, okStatus) {
+				if (busy)
+					return;
+				busy = true;
+				setControlsEnabled(ready);
+				setStatus('请求处理中…');
+				try {
+					const reply = await rpc(message);
+					applyReply(reply, okStatus, message);
+				}
+				catch (error) {
+					ready = false;
+					sessionGeneration = null;
+					lastError = error && error.message ? error.message : String(error);
+					retryAction = () => connect();
+					sheet.innerHTML = `<div class="empty">通信失败：${escapeHtml(lastError)}</div>`;
+					setStatus(lastError, 'err');
+					setControlsEnabled(false);
+				}
+				finally {
+					busy = false;
+					setControlsEnabled(ready);
+				}
+			}
+
+			function escapeHtml(text) {
+				return String(text)
+					.replace(/&/g, '&amp;')
+					.replace(/</g, '&lt;')
+					.replace(/>/g, '&gt;')
+					.replace(/"/g, '&quot;');
+			}
+
+			async function connect() {
+				busy = true;
+				retryAction = null;
+				setControlsEnabled(false);
+				setStatus('正在握手…');
+				sheet.innerHTML = '<div class="empty">正在从扩展主线程读取图纸…</div>';
+				try {
+					requireBus();
+					const reply = await rpc({ op: 'handshake' }, 15000);
+					const ok = applyReply(reply);
+					if (!ok && (!reply || !reply.view))
+						sheet.innerHTML = `<div class="empty">握手失败：${escapeHtml(lastError)}</div>`;
+				}
+				catch (error) {
+					ready = false;
+					sessionGeneration = null;
+					lastError = error && error.message ? error.message : String(error);
+					retryAction = () => connect();
+					sheet.innerHTML = `<div class="empty">连接失败：${escapeHtml(lastError)}</div>`;
+					setStatus(lastError, 'err');
+					setControlsEnabled(false);
+				}
+				finally {
+					busy = false;
+					setControlsEnabled(ready);
+				}
+			}
+
 			function sendOptions() {
-				post({ type: 'options', options: optionValue() });
+				if (!ready)
+					return;
+				callHost({ op: 'setOptions', options: optionValue() });
 			}
 
 			for (const id of ['side', 'mode', 'markDnp', 'appendRating', 'showNote', 'showDesignator', 'minFont']) {
@@ -267,44 +416,58 @@
 			}
 			document.getElementById('search').addEventListener('input', renderList);
 			document.getElementById('savePart').addEventListener('click', () => {
-				if (!selected)
+				if (!ready || !selected)
 					return;
-				post({
-					type: 'override',
+				callHost({
+					op: 'setOverride',
 					id: selected,
 					text: editorText.value,
 					dnp: editorDnp.checked,
-				});
+				}, '已写回这颗元件');
 			});
 			document.getElementById('clearPart').addEventListener('click', () => {
-				if (!selected)
+				if (!ready || !selected)
 					return;
-				post({ type: 'override', id: selected, clear: true });
+				callHost({ op: 'clearOverride', id: selected }, '已恢复自动文字');
 			});
-			document.getElementById('resetBtn').addEventListener('click', () => post({ type: 'reset' }));
+			document.getElementById('resetBtn').addEventListener('click', () => {
+				if (!ready)
+					return;
+				callHost({ op: 'resetOverrides' }, '已清除全部手工修改');
+			});
 			document.getElementById('svgBtn').addEventListener('click', () => exportSheet('svg'));
 			document.getElementById('pngBtn').addEventListener('click', () => exportSheet('png'));
+			retryBtn.addEventListener('click', () => {
+				if (!retryAction || busy)
+					return;
+				const action = retryAction;
+				retryAction = null;
+				action();
+			});
 
-			function exportSheet(kind) {
-				if (!view)
+			async function exportSheet(kind) {
+				if (!ready || !view || busy)
 					return;
 				const filename = `${view.filename}.${kind}`;
 				if (kind === 'svg') {
-					post({ type: 'export', kind, filename, textBody: view.svg, mime: 'image/svg+xml' });
-					armLocalDownload(() => downloadBlob(new Blob([view.svg], { type: 'image/svg+xml' }), filename));
+					await callHost({ op: 'export', kind, filename });
 					return;
 				}
-				rasterize(view.svg, view.width, view.height).then((b64) => {
-					post({ type: 'export', kind: 'png', filename, b64, mime: 'image/png' });
-					armLocalDownload(() => downloadBlob(b64ToBlob(b64, 'image/png'), filename));
-				}).catch((error) => {
-					status.textContent = `PNG 失败：${error.message || error}`;
-				});
-			}
-
-			function armLocalDownload(fn) {
-				window.clearTimeout(saveTimer);
-				saveTimer = window.setTimeout(fn, 1200);
+				busy = true;
+				setControlsEnabled(false);
+				setStatus('正在生成 PNG…');
+				try {
+					const b64 = await rasterize(view.svg, view.width, view.height);
+					busy = false;
+					await callHost({ op: 'export', kind: 'png', filename, b64 });
+				}
+				catch (error) {
+					busy = false;
+					lastError = error && error.message ? error.message : String(error);
+					retryAction = () => exportSheet('png');
+					setStatus(`PNG 失败：${lastError}`, 'err');
+					setControlsEnabled(ready);
+				}
 			}
 
 			function rasterize(svg, width, height) {
@@ -333,46 +496,8 @@
 				});
 			}
 
-			function downloadBlob(blob, filename) {
-				const link = document.createElement('a');
-				link.href = URL.createObjectURL(blob);
-				link.download = filename;
-				link.click();
-				setTimeout(() => URL.revokeObjectURL(link.href), 1500);
-			}
-
-			function b64ToBlob(b64, mime) {
-				const binary = atob(b64);
-				const bytes = new Uint8Array(binary.length);
-				for (let i = 0; i < binary.length; i++)
-					bytes[i] = binary.charCodeAt(i);
-				return new Blob([bytes], { type: mime });
-			}
-
-			function readCache() {
-				try {
-					const text = localStorage.getItem('pcba-value-map-view');
-					if (text)
-						applyView(JSON.parse(text));
-				}
-				catch { /* 缓存不可用时等通道消息 */ }
-			}
-
-			if (channel) {
-				channel.onmessage = (event) => {
-					const data = event.data || {};
-					if (data.type === 'view')
-						applyView(data);
-					if (data.type === 'saved') {
-						window.clearTimeout(saveTimer);
-						status.textContent = '已弹出保存窗口';
-					}
-					if (data.type === 'save-failed')
-						window.clearTimeout(saveTimer);
-				};
-			}
-			readCache();
-			post({ type: 'ready' });
+			setControlsEnabled(false);
+			connect();
 		</script>
 	</body>
 </html>

@@ -14,6 +14,8 @@
 		"compile": "rimraf ./dist/ && ts-node ./config/esbuild.prod.ts",
 		"lint": "eslint",
 		"fix": "eslint --fix",
+		"test": "ts-node ./build/run-tests.ts",
+		"typecheck": "tsc --noEmit",
 		"build": "npm run compile && ts-node ./build/packaged.ts",
 		"debug": "ts-node ./build/dev.ts",
 		"update:check": "ts-node ./build/update.ts check",

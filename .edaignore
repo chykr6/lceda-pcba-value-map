@@ -1,4 +1,5 @@
 /.git/
+/.github/
 /.husky/
 /.vscode/
 /README.en.md
@@ -9,6 +10,8 @@
 /build/
 /config/
 /coverage/
+/dist-test/
+/docs/
 /node_modules/
 /src/
 /.editorconfig
