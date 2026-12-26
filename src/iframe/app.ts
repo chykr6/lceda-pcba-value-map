@@ -8,6 +8,7 @@ import { NUDGE_MIL, nudgeOffset } from '../label-adjust';
 import { pngPixelSize } from '../png';
 import { composeA4Document } from '../print';
 import { RPC_TOPIC } from '../protocol';
+import { defaultOptions } from '../render';
 import {
 	cameraFromAnchor,
 	captureAnchor,
@@ -26,15 +27,19 @@ const stage = mustElement('stage');
 const list = mustElement('list');
 const progressEl = mustElement('progress');
 const statusEl = mustElement('status');
-const editor = mustElement('editor');
+const editor = mustDetails('editor');
+const batch = mustDetails('batch');
+const settings = mustDetails('settings');
+const resetConfirm = mustDetails('resetConfirm');
+const partsPanel = mustElement('partsPanel');
 const editorTitle = mustElement('editorTitle');
 const editorText = mustTextArea('editorText');
 const editorDnp = mustInput('editorDnp');
 const retryBtn = mustButton('retryBtn');
 const printRoot = mustElement('printRoot');
 
-const optionIds = ['side', 'mode', 'markDnp', 'appendRating', 'showNote', 'showDesignator', 'minFont', 'mirrorBottom', 'rotation', 'hideTp', 'hideH', 'pngScale', 'showTitle', 'titleVersion', 'titleDate'] as const;
-const rpcButtonIds = ['svgBtn', 'pngBtn', 'printBtn', 'reloadBtn', 'resetBtn', 'savePart', 'clearPart', 'clearLayout', 'batchValueApply', 'batchValueClear', 'batchFootprintApply', 'batchFootprintClear'] as const;
+const optionIds = ['side', 'mode', 'color', 'markDnp', 'appendRating', 'showNote', 'showDesignator', 'minFont', 'mirrorBottom', 'rotation', 'hideTp', 'hideH', 'pngScale', 'showTitle', 'titleVersion', 'titleDate'] as const;
+const rpcButtonIds = ['simpleBtn', 'svgBtn', 'pngBtn', 'printBtn', 'reloadBtn', 'resetBtn', 'savePart', 'clearPart', 'clearLayout', 'batchValueApply', 'batchValueClear', 'batchFootprintApply', 'batchFootprintClear'] as const;
 const editorFieldIds = ['editorText', 'editorDnp', 'labelRotation', 'offsetX', 'offsetY', 'labelFont', 'batchChangeText', 'batchChangeDnp', 'batchHidden'] as const;
 
 let view: SheetView | null = null;
@@ -75,6 +80,13 @@ function mustButton(id: string): HTMLButtonElement {
 	return node;
 }
 
+function mustDetails(id: string): HTMLDetailsElement {
+	const node = mustElement(id);
+	if (!(node instanceof HTMLDetailsElement))
+		throw new Error(`#${id} 不是折叠面板`);
+	return node;
+}
+
 function mustInput(id: string): HTMLInputElement {
 	const node = mustElement(id);
 	if (!(node instanceof HTMLInputElement))
@@ -104,6 +116,11 @@ function setStatus(text: string, kind?: 'err' | 'warn'): void {
 function setControlsEnabled(enabled: boolean): void {
 	for (const id of optionIds)
 		(mustElement(id) as HTMLInputElement | HTMLSelectElement).disabled = !enabled || busy;
+	if (options?.mode !== 'production') {
+		mustInput('appendRating').disabled = true;
+		mustInput('showNote').disabled = true;
+	}
+	list.inert = !enabled || busy;
 	for (const id of ['search', 'filterMissing', 'filterDnp', 'filterManual'] as const)
 		mustInput(id).disabled = !enabled;
 	for (const id of rpcButtonIds)
@@ -138,11 +155,12 @@ function optionValue(): RenderOptions {
 	return {
 		side: mustSelect('side').value as Side,
 		mode: mustSelect('mode').value as RenderOptions['mode'],
+		color: mustInput('color').checked,
 		markDnp: mustInput('markDnp').checked,
 		appendRating: mustInput('appendRating').checked,
 		showNote: mustInput('showNote').checked,
 		showDesignator: mustInput('showDesignator').checked,
-		minFont: Number(mustInput('minFont').value) || 11,
+		minFont: mustInput('minFont').valueAsNumber,
 		mirrorBottom: mustInput('mirrorBottom').checked,
 		rotation: rotation as QuarterTurn,
 		hiddenPrefixes: prefixes,
@@ -156,6 +174,7 @@ function optionValue(): RenderOptions {
 function fillOptions(options: RenderOptions): void {
 	mustSelect('side').value = options.side;
 	mustSelect('mode').value = options.mode;
+	mustInput('color').checked = options.color;
 	mustInput('markDnp').checked = options.markDnp;
 	mustInput('appendRating').checked = options.appendRating;
 	mustInput('showNote').checked = options.showNote;
@@ -248,7 +267,7 @@ function applyReply(reply: RpcReply, okStatus?: string, failedRequest?: Record<s
 function readyStatus(sheet: SheetView): string {
 	const summary = sheet.summary;
 	const other = summary.top && summary.bottom ? `顶层 ${summary.top}，底层 ${summary.bottom}` : '';
-	return `就绪。本页 ${summary.shown} 个，不贴装 ${summary.dnp}，缺值 ${summary.missing}${other ? `。${other}` : ''}。${progressLabel(sheet.progress)}`;
+	return `就绪 · 图中 ${summary.shown} 颗 · 不贴装 ${summary.dnp} · 缺值 ${summary.missing}${other ? ` · ${other}` : ''}`;
 }
 
 function applyView(packet: { view?: SheetView; options?: RenderOptions; boardKey?: string }): void {
@@ -256,8 +275,11 @@ function applyView(packet: { view?: SheetView; options?: RenderOptions; boardKey
 		return;
 	if (!packet.view.groups || !packet.view.progress)
 		throw new Error('宿主返回的图纸缺少分组或贴片进度');
-	if (packet.boardKey && boardKey && packet.boardKey !== boardKey)
+	if (packet.boardKey && boardKey && packet.boardKey !== boardKey) {
 		anchor = null;
+		selectedId = '';
+		highlightKey = null;
+	}
 	if (packet.boardKey)
 		boardKey = packet.boardKey;
 	view = packet.view;
@@ -273,8 +295,11 @@ function applyView(packet: { view?: SheetView; options?: RenderOptions; boardKey
 		},
 	);
 	selectedId = kept.selectedId;
-	highlightKey = kept.highlightKey;
+	highlightKey = view.parts.find(part => part.id === selectedId)?.groupKey ?? kept.highlightKey;
 	stage.innerHTML = svgForExport(view);
+	// 导出 SVG 按物理毫米标注纸张大小，预览相机使用 viewBox 坐标。
+	stage.style.width = `${view.width}px`;
+	stage.style.height = `${view.height}px`;
 	restoreCamera();
 	applyHighlight();
 	renderProgress();
@@ -288,6 +313,12 @@ function renderProgress(): void {
 		return;
 	progressEl.textContent = progressLabel(view.progress);
 	progressEl.className = `progress ${view.progress.state}`;
+	const meter = mustElement('progressMeter');
+	meter.hidden = view.progress.placeable === 0;
+	if (view.progress.placeable) {
+		meter.setAttribute('max', String(view.progress.placeable));
+		meter.setAttribute('value', String(view.progress.placed));
+	}
 }
 
 function currentFilter(): { query: string; missingOnly: boolean; dnpOnly: boolean; manualOnly: boolean } {
@@ -315,16 +346,13 @@ function renderList(): void {
 		if (!members.length)
 			continue;
 		shown += members.length;
-		if (group.batchable && group.ids.length > 1) {
+		const grouped = group.batchable && group.ids.length > 1;
+		if (grouped)
 			list.append(groupRow(group));
-			for (const part of members)
-				list.append(memberRow(part));
-		}
-		else {
-			for (const part of members)
-				list.append(memberRow(part, group.batchable ? undefined : '不可批量'));
-		}
+		for (const part of members)
+			list.append(memberRow(part, grouped));
 	}
+	mustElement('resultCount').textContent = `${shown} 颗`;
 	if (!shown)
 		list.append(emptyRow(view.parts.length ? '没有匹配的元件' : '没有元件'));
 }
@@ -353,10 +381,13 @@ function groupRow(group: SheetView['groups'][number]): HTMLElement {
 	return row;
 }
 
-function memberRow(part: PartView, note?: string): HTMLElement {
+function memberRow(part: PartView, grouped: boolean): HTMLElement {
 	const row = document.createElement('div');
 	row.className = part.id === selectedId ? 'member on' : 'member';
+	row.classList.toggle('grouped', grouped);
 	row.dataset.part = part.id;
+	row.dataset.kind = part.dnp ? 'dnp' : part.kind;
+	row.title = `${part.designator} · ${part.text} · ${part.footprintLabel}${part.batchable ? '' : ' · 不可按值批量修改'}`;
 	row.append(checkBox({
 		place: 'one',
 		part: part.id,
@@ -373,7 +404,7 @@ function memberRow(part: PartView, note?: string): HTMLElement {
 	val.textContent = part.text.replace(/\n/g, ' ');
 	const meta = document.createElement('div');
 	meta.className = 'meta';
-	meta.textContent = [note, partFlags(part)].filter(Boolean).join(' · ');
+	meta.textContent = partFlags(part);
 	body.append(ref, val, meta);
 	row.append(body);
 	return row;
@@ -388,9 +419,9 @@ function partFlags(part: PartView): string {
 	if (part.manual)
 		bits.push('已改');
 	if (part.hidden)
-		bits.push('图中已隐藏');
+		bits.push('隐藏');
 	else if (!part.onSheet)
-		bits.push(part.layer === 2 ? '底层，当前图未画' : '顶层，当前图未画');
+		bits.push(part.layer === 2 ? '底层未显示' : '顶层未显示');
 	else if (part.layer === 2)
 		bits.push('底');
 	return bits.join(' ');
@@ -417,23 +448,22 @@ function emptyRow(text: string): HTMLElement {
 	return empty;
 }
 
-function selectPart(id: string, scroll: boolean): void {
+function selectPart(id: string): void {
 	const part = view?.parts.find(item => item.id === id);
 	selectedId = part ? id : '';
 	highlightKey = part?.groupKey ?? null;
+	batch.open = false;
+	editor.open = true;
 	applyHighlight();
 	syncEditor();
 	renderList();
 	syncBatch();
-	if (!scroll || !selectedId)
-		return;
-	for (const row of Array.from(list.querySelectorAll('[data-part]'))) {
-		if (row.getAttribute('data-part') === selectedId)
-			row.scrollIntoView({ block: 'nearest' });
-	}
+	list.querySelector('.member.on')?.scrollIntoView({ block: 'nearest' });
 }
 
 function highlightGroup(key: string): void {
+	selectedId = '';
+	syncEditor();
 	highlightKey = view?.groups.some(group => group.key === key) ? key : null;
 	applyHighlight();
 	renderList();
@@ -457,17 +487,41 @@ function syncEditor(): void {
 	}
 	editor.hidden = false;
 	editorTitle.textContent = `${part.designator || part.id} · ${part.groupLabel}`;
-	if (document.activeElement !== editorText)
-		editorText.value = part.text;
+	editorText.value = part.text;
 	editorDnp.checked = part.dnp;
-	if (document.activeElement !== mustSelect('labelRotation'))
-		mustSelect('labelRotation').value = String(part.labelRotation);
-	if (document.activeElement !== mustInput('offsetX'))
-		mustInput('offsetX').value = String(part.offsetX);
-	if (document.activeElement !== mustInput('offsetY'))
-		mustInput('offsetY').value = String(part.offsetY);
-	if (document.activeElement !== mustInput('labelFont'))
-		mustInput('labelFont').value = part.fontSize == null ? '' : String(part.fontSize);
+	mustElement('crossHint').hidden = !(part.dnp && options?.markDnp);
+	mustSelect('labelRotation').value = String(part.labelRotation ?? 'auto');
+	mustInput('offsetX').value = String(part.offsetX);
+	mustInput('offsetY').value = String(part.offsetY);
+	mustInput('labelFont').value = part.fontSize == null ? '' : String(part.fontSize);
+	mustButton('locateBtn').disabled = !part.onSheet;
+	mustButton('locateBtn').textContent = part.onSheet ? '放大定位' : offSheetLabel(part);
+}
+
+function offSheetLabel(part: PartView): string {
+	return part.hidden ? '已隐藏' : part.layer === 2 ? '请切到底层' : '请切到顶层';
+}
+
+function locateSelected(): void {
+	const part = view?.parts.find(item => item.id === selectedId);
+	if (!part)
+		return;
+	if (!part.onSheet) {
+		setStatus(`${part.designator} · ${offSheetLabel(part)}`, 'warn');
+		return;
+	}
+	const rect = stage.querySelector('.selected > rect');
+	if (!rect)
+		throw new Error(`图纸缺少 ${part.designator} 的元件框`);
+	const target = rect.getBoundingClientRect();
+	const frame = viewport.getBoundingClientRect();
+	camera = panBy(
+		camera,
+		frame.left + frame.width / 2 - target.left - target.width / 2,
+		frame.top + frame.height / 2 - target.top - target.height / 2,
+	);
+	// 用视口的三分之一显示目标，缩放上限沿用整个预览的约束。
+	zoomBy(Math.min(frame.width / target.width, frame.height / target.height) / 3);
 }
 
 function applyHighlight(): void {
@@ -475,14 +529,10 @@ function applyHighlight(): void {
 	stage.classList.toggle('dimming', ids.size > 0);
 	for (const node of Array.from(stage.querySelectorAll('[data-id]'))) {
 		const id = node.getAttribute('data-id') ?? '';
-		const on = ids.has(id);
-		node.classList.toggle('hot', on);
-		const rect = node.querySelector('rect');
-		if (!rect)
-			continue;
-		rect.setAttribute('stroke', on ? '#d40000' : '#222');
-		rect.setAttribute('stroke-width', on ? '2.4' : '1');
+		node.classList.toggle('hot', ids.has(id));
+		node.classList.toggle('selected', id === selectedId);
 	}
+	mustButton('clearBtn').hidden = !selectedId && !highlightKey;
 }
 
 function viewportSize(): { w: number; h: number } {
@@ -500,6 +550,7 @@ function usableViewport(): boolean {
 
 function applyTransform(): void {
 	stage.style.transform = `translate(${camera.x}px, ${camera.y}px) scale(${camera.scale})`;
+	mustElement('zoomLevel').textContent = `${Math.round(camera.scale * 100)}%`;
 }
 
 function remember(): void {
@@ -512,10 +563,19 @@ function restoreCamera(): void {
 	const apply = (): void => {
 		if (!view || !usableViewport())
 			return;
-		camera = anchor
-			? cameraFromAnchor(anchor, viewportSize(), contentSize())
-			: fitCamera(viewportSize(), contentSize(), 24);
-		remember();
+		const drawing = stage.querySelector<SVGGElement>('g[data-drawing]')!;
+		const bounds = drawing.getBBox();
+		if (anchor) {
+			camera = cameraFromAnchor(anchor, viewportSize(), contentSize());
+		}
+		else if (bounds.width && bounds.height) {
+			// 屏幕优先看清板图。纸张上下的留白只影响整页导出和打印。
+			const fit = fitCamera(viewportSize(), { w: bounds.width, h: bounds.height }, 24);
+			camera = panBy(fit, -bounds.x * fit.scale, -bounds.y * fit.scale);
+		}
+		else {
+			camera = fitCamera(viewportSize(), contentSize(), 24);
+		}
 		applyTransform();
 	};
 	apply();
@@ -534,9 +594,8 @@ function zoomBy(factor: number): void {
 function fitWindow(): void {
 	if (!view)
 		return;
-	camera = fitCamera(viewportSize(), contentSize(), 24);
-	remember();
-	applyTransform();
+	anchor = null;
+	restoreCamera();
 }
 
 function zoom100(): void {
@@ -568,6 +627,8 @@ async function callHost(message: Record<string, unknown>, okStatus?: string): Pr
 
 function failConnection(error: unknown, title: string): void {
 	ready = false;
+	view = null;
+	printRoot.replaceChildren();
 	sessionGeneration = null;
 	const message = error instanceof Error ? error.message : String(error);
 	retryAction = () => connect();
@@ -611,9 +672,33 @@ async function connect(): Promise<void> {
 }
 
 function sendOptions(): void {
-	if (!ready)
+	if (!ready || !options)
 		return;
+	if (!mustInput('minFont').reportValidity()) {
+		mustInput('minFont').value = String(options.minFont);
+		return;
+	}
 	void callHost({ op: 'setOptions', options: optionValue() });
+}
+
+function simplifyLabels(): void {
+	if (!options)
+		return;
+	const { mode, color, markDnp, appendRating, showNote, showDesignator, showTitle, minFont, hiddenPrefixes } = defaultOptions();
+	void callHost({
+		op: 'setOptions',
+		options: {
+			mode,
+			color,
+			markDnp,
+			appendRating,
+			showNote,
+			showDesignator,
+			showTitle,
+			minFont,
+			hiddenPrefixes: [...new Set([...options.hiddenPrefixes, ...hiddenPrefixes])],
+		},
+	}, '已恢复黑白简洁标注，保留手工修改');
 }
 
 function toggleGroup(key: string): void {
@@ -711,7 +796,6 @@ function currentBatchScope(): 'current-side' | 'board' {
 }
 
 function syncBatch(): void {
-	const box = mustElement('batch');
 	const valueSummary = mustElement('batchValueSummary');
 	const footprintSummary = mustElement('batchFootprintSummary');
 	const changeText = mustInput('batchChangeText').checked;
@@ -719,50 +803,37 @@ function syncBatch(): void {
 	const hasChanges = changeText || changeDnp;
 	mustTextArea('batchText').disabled = !ready || busy || !changeText;
 	mustInput('batchDnp').disabled = !ready || busy || !changeDnp;
-	if (!view || !options) {
-		box.hidden = true;
+	if (!view || !options || !highlightKey) {
+		batch.hidden = true;
+		batch.open = false;
 		return;
 	}
-	box.hidden = false;
+	batch.hidden = false;
 	const side = options.side;
 	const includeHidden = mustInput('batchHidden').checked;
 	const scope = currentBatchScope();
 	const part = view.parts.find(item => item.id === selectedId);
-	const valueKey = highlightKey || part?.groupKey || '';
-	const valueGroup = view.groups.find(group => group.key === valueKey);
-	if (!valueKey || !valueGroup) {
-		valueSummary.textContent = '先点一个值组或一颗元件，再按同值批量修改。';
-		mustButton('batchValueApply').disabled = true;
-		mustButton('batchValueClear').disabled = true;
+	const valueGroup = view.groups.find(group => group.key === highlightKey);
+	if (!valueGroup)
+		throw new Error(`图纸缺少分组 ${highlightKey}`);
+	mustElement('batchTitle').textContent = part ? '批量编辑 · 同值或同封装' : `批量编辑 · ${valueGroup.label}`;
+	mustElement('batchFootprint').hidden = !part;
+	const { parts } = view;
+	function describe(by: 'value' | 'footprint', key: string, summary: HTMLElement, prefix: string): void {
+		const query = { by, key, scope, includeHidden, side };
+		const described = describeBatch(parts, query);
+		const rejection = batchRejection(parts, query, described);
+		summary.textContent = prefix + (rejection ? `${described.summary}。${rejection}` : described.summary);
+		const enabled = !rejection && !busy && ready;
+		const target = by === 'value' ? 'batchValue' : 'batchFootprint';
+		const apply = mustButton(`${target}Apply`);
+		apply.disabled = !enabled || !hasChanges;
+		apply.textContent = `应用到${by === 'value' ? '同值' : '同封装'} ${described.ids.length} 颗`;
+		mustButton(`${target}Clear`).disabled = !enabled;
 	}
-	else {
-		const described = describeBatch(view.parts, { by: 'value', key: valueKey, scope, includeHidden, side });
-		const rejection = batchRejection(view.parts, { by: 'value', key: valueKey, scope, includeHidden, side }, described);
-		valueSummary.textContent = rejection ? `${described.summary}。${rejection}` : described.summary;
-		const enabled = !rejection && described.ids.length > 0 && !busy && ready;
-		mustButton('batchValueApply').disabled = !enabled || !hasChanges;
-		mustButton('batchValueClear').disabled = !enabled;
-		if (enabled) {
-			mustButton('batchValueApply').textContent = `按同值写回这 ${described.ids.length} 颗`;
-			mustButton('batchValueClear').textContent = `恢复这 ${described.ids.length} 颗同值的文字和不贴装`;
-		}
-	}
-	if (!part) {
-		footprintSummary.textContent = '先点一颗元件，再按同封装批量修改。';
-		mustButton('batchFootprintApply').disabled = true;
-		mustButton('batchFootprintClear').disabled = true;
-		return;
-	}
-	const described = describeBatch(view.parts, { by: 'footprint', key: part.footprintKey, scope, includeHidden, side });
-	const rejection = batchRejection(view.parts, { by: 'footprint', key: part.footprintKey, scope, includeHidden, side }, described);
-	footprintSummary.textContent = `${part.footprintLabel}。${rejection ? `${described.summary}。${rejection}` : described.summary}`;
-	const enabled = !rejection && described.ids.length > 0 && !busy && ready;
-	mustButton('batchFootprintApply').disabled = !enabled || !hasChanges;
-	mustButton('batchFootprintClear').disabled = !enabled;
-	if (enabled) {
-		mustButton('batchFootprintApply').textContent = `按同封装写回这 ${described.ids.length} 颗`;
-		mustButton('batchFootprintClear').textContent = `恢复这 ${described.ids.length} 颗同封装的文字和不贴装`;
-	}
+	describe('value', valueGroup.key, valueSummary, '');
+	if (part)
+		describe('footprint', part.footprintKey, footprintSummary, `${part.footprintLabel}。`);
 }
 
 function readLabelFont(): number | null {
@@ -783,17 +854,18 @@ function readOffset(id: 'offsetX' | 'offsetY'): number {
 }
 
 function partOverridePayload(patch: { offsetX?: number; offsetY?: number } = {}): Record<string, unknown> {
-	if (!selectedId)
+	const part = view?.parts.find(item => item.id === selectedId);
+	if (!part)
 		throw new Error('还没有选中元件');
-	const rotation = Number(mustSelect('labelRotation').value);
-	if (rotation !== 0 && rotation !== 90)
-		throw new Error('标签旋转只支持 0° 或 90°');
+	const direction = mustSelect('labelRotation').value;
+	if (direction !== 'auto' && direction !== '0' && direction !== '90')
+		throw new Error('标签方向只支持自动、水平或竖排');
 	return {
 		op: 'setOverride',
 		id: selectedId,
-		text: editorText.value,
-		dnp: editorDnp.checked,
-		labelRotation: rotation,
+		...(editorText.value !== part.text && { text: editorText.value }),
+		...(editorDnp.checked !== part.dnp && { dnp: editorDnp.checked }),
+		labelRotation: direction === 'auto' ? null : Number(direction),
 		offsetX: patch.offsetX ?? readOffset('offsetX'),
 		offsetY: patch.offsetY ?? readOffset('offsetY'),
 		fontSize: readLabelFont(),
@@ -831,6 +903,14 @@ function nudge(direction: 'left' | 'right' | 'up' | 'down'): void {
 	}
 }
 
+function preparePrint(): void {
+	if (view && options) {
+		printRoot.innerHTML = composeA4Document(view.pages, options.showTitle
+			? { boardName, version: options.titleVersion, date: view.resolvedTitleDate }
+			: null);
+	}
+}
+
 function printA4(): void {
 	if (!ready || !view || !options || busy)
 		return;
@@ -848,9 +928,7 @@ function printA4(): void {
 		return;
 	}
 	try {
-		printRoot.innerHTML = composeA4Document(view.pages, options.showTitle
-			? { boardName, version: options.titleVersion, date: view.resolvedTitleDate }
-			: null);
+		preparePrint();
 	}
 	catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
@@ -901,14 +979,54 @@ function batchPayload(by: 'value' | 'footprint', op: 'batchOverride' | 'clearBat
 
 for (const id of optionIds)
 	mustElement(id).addEventListener('change', sendOptions);
+mustButton('simpleBtn').addEventListener('click', simplifyLabels);
+mustButton('sideToggle').addEventListener('click', () => {
+	partsPanel.hidden = !partsPanel.hidden;
+	mustButton('sideToggle').setAttribute('aria-expanded', String(!partsPanel.hidden));
+});
+document.addEventListener('click', (event) => {
+	if (event.target instanceof Node && !settings.contains(event.target))
+		settings.open = false;
+});
+document.addEventListener('keydown', (event) => {
+	if (event.key === 'Escape')
+		settings.open = false;
+});
+settings.addEventListener('toggle', () => {
+	if (!settings.open)
+		resetConfirm.open = false;
+});
+editor.addEventListener('toggle', () => {
+	if (editor.open)
+		batch.open = false;
+});
+batch.addEventListener('toggle', () => {
+	if (batch.open)
+		editor.open = false;
+});
+mustButton('locateBtn').addEventListener('click', locateSelected);
 mustInput('search').addEventListener('input', renderList);
+mustInput('search').addEventListener('keydown', (event) => {
+	if (!view || event.key !== 'Enter' || event.isComposing)
+		return;
+	const filter = currentFilter();
+	const query = filter.query.trim().toUpperCase();
+	if (!query)
+		return;
+	const matches = view.parts.filter(part => partMatchesListFilter(part, filter));
+	const target = matches.find(part => part.designator.toUpperCase() === query) ?? matches[0];
+	if (target) {
+		selectPart(target.id);
+		locateSelected();
+	}
+});
 for (const id of ['filterMissing', 'filterDnp', 'filterManual'] as const)
 	mustInput(id).addEventListener('change', renderList);
 mustButton('savePart').addEventListener('click', () => {
 	if (!ready || !selectedId)
 		return;
 	try {
-		void callHost(partOverridePayload(), '已写回这颗元件');
+		void callHost(partOverridePayload(), '已应用这颗的修改');
 	}
 	catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
@@ -928,6 +1046,7 @@ mustButton('clearPart').addEventListener('click', () => {
 mustButton('resetBtn').addEventListener('click', () => {
 	if (!ready)
 		return;
+	settings.open = false;
 	void callHost({ op: 'resetOverrides' }, '已清除全板修改');
 });
 mustButton('reloadBtn').addEventListener('click', () => {
@@ -936,6 +1055,7 @@ mustButton('reloadBtn').addEventListener('click', () => {
 	void callHost({ op: 'reloadBoard' }, '已重新读取当前 PCB');
 });
 mustButton('printBtn').addEventListener('click', printA4);
+window.addEventListener('beforeprint', preparePrint);
 for (const [id, direction] of [['nudgeLeft', 'left'], ['nudgeRight', 'right'], ['nudgeUp', 'up'], ['nudgeDown', 'down']] as const)
 	mustButton(id).addEventListener('click', () => nudge(direction));
 mustInput('batchHidden').addEventListener('change', syncBatch);
@@ -989,7 +1109,7 @@ list.addEventListener('click', (event) => {
 	const partRow = target.closest('[data-part]');
 	const groupRowNode = target.closest('[data-group]');
 	if (partRow)
-		selectPart(partRow.getAttribute('data-part') ?? '', false);
+		selectPart(partRow.getAttribute('data-part') ?? '');
 	else if (groupRowNode)
 		highlightGroup(groupRowNode.getAttribute('data-group') ?? '');
 });
@@ -1054,13 +1174,17 @@ viewport.addEventListener('pointerup', (event) => {
 		return;
 	}
 	if (action === 'select' && node)
-		selectPart(node.getAttribute('data-id') ?? '', true);
+		selectPart(node.getAttribute('data-id') ?? '');
 	else if (action === 'clear')
 		clearSelection();
 });
 viewport.addEventListener('pointercancel', () => {
 	drag = null;
 	viewport.classList.remove('panning');
+});
+viewport.addEventListener('dblclick', (event) => {
+	if (event.target instanceof Element && !event.target.closest('[data-id]'))
+		fitWindow();
 });
 viewport.addEventListener('click', (event) => {
 	if (!suppressClick)
@@ -1083,12 +1207,7 @@ viewport.addEventListener('wheel', (event) => {
 	remember();
 	applyTransform();
 }, { passive: false });
-window.addEventListener('resize', () => {
-	if (!anchor || !view || !usableViewport())
-		return;
-	camera = cameraFromAnchor(anchor, viewportSize(), contentSize());
-	applyTransform();
-});
+new ResizeObserver(restoreCamera).observe(viewport);
 
 document.documentElement.dataset.valueMapStarted = 'true';
 setControlsEnabled(false);

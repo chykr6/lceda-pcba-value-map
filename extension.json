@@ -2,8 +2,8 @@
 	"name": "pcba-value-map",
 	"uuid": "0ac9d736958e42c09f11748bb0be6f2b",
 	"displayName": "贴片元件值图",
-	"description": "按元件实际位置一键生成贴片装配图，在每个元件区域标出阻值、容值或型号。未贴装的器件打叉。",
-	"version": "1.0.4",
+	"description": "按 PCB 布局生成 A4 黑白贴装图，标注阻值、容值和型号。支持彩色预览、位号定位、贴片进度及 SVG 和 PNG 导出。",
+	"version": "1.1.0",
 	"publisher": "chykr6",
 	"engines": {
 		"eda": "^3.2.0"

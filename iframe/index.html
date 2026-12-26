@@ -6,93 +6,144 @@
 		<style>
 			* { box-sizing: border-box; }
 			[hidden] { display: none !important; }
+			:root {
+				--ink: #193349;
+				--muted: #546a7e;
+				--line: #d9e3eb;
+				--accent: #036e7d;
+				--tint: #e6f5f6;
+			}
 			html, body { margin: 0; height: 100%; }
 			body {
-				font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
-				color: #222;
-				background: #f2f2f2;
+				font: 13px/1.5 "Segoe UI", "Microsoft YaHei", sans-serif;
+				color: var(--ink);
+				background: #fff;
 				display: flex;
 				flex-direction: column;
+				accent-color: var(--accent);
 			}
-			.toolbar {
-				display: flex;
-				flex-wrap: wrap;
-				gap: 8px 12px;
-				align-items: center;
-				padding: 8px 12px;
+			button, input, select, textarea { font: inherit; color: inherit; }
+			button, select, textarea, input:not([type="checkbox"], [type="radio"]), .settings > summary {
 				background: #fff;
-				border-bottom: 1px solid #ddd;
+				border: 1px solid #c6d3dd;
+				border-radius: 5px;
+				padding: 4px 8px;
+				min-height: 30px;
 			}
-			.toolbar label { display: flex; align-items: center; gap: 4px; font-size: 12px; }
-			select, input[type="number"], input[type="search"], textarea, button {
-				font: inherit;
-				font-size: 12px;
+			button, summary, select, input[type="checkbox"], input[type="radio"] { cursor: pointer; }
+			input[type="checkbox"], input[type="radio"] { margin: 0; height: 14px; width: 14px; flex: none; }
+			textarea { width: 100%; resize: vertical; }
+			button, .settings > summary { font-weight: 500; white-space: nowrap; }
+			button:hover:enabled, summary:hover, button[aria-expanded="true"], .settings[open] > summary {
+				color: var(--accent);
+				background: var(--tint);
+				border-color: #8bbac2;
 			}
-			select, input[type="search"], input[type="number"] {
-				border: 1px solid #ccc;
-				border-radius: 4px;
-				padding: 3px 6px;
+			button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+			button.primary:hover:enabled { background: #055864; color: #fff; border-color: #055864; }
+			button:disabled, input:disabled, select:disabled, textarea:disabled { cursor: default; opacity: .55; }
+			:focus-visible { outline: 2px solid #168da0; outline-offset: 1px; }
+			label, .row, .actions, .toolbar, .exports, .foot, .zoom { display: flex; align-items: center; gap: 6px; }
+			.row, .actions { flex-wrap: wrap; }
+			.toolbar, .foot { padding: 10px 14px; gap: 12px; flex-wrap: wrap; }
+			.toolbar { border-bottom: 1px solid var(--line); }
+			.exports { margin-left: auto; }
+			#sideToggle, #simpleBtn { color: var(--accent); font-weight: 600; }
+			#sideToggle svg { vertical-align: -3px; margin-right: 5px; }
+			#pngBin { display: flex; }
+			#pngScale { border-radius: 5px 0 0 5px; border-right: none; }
+			#pngBtn { border-radius: 0 5px 5px 0; padding-inline: 14px; }
+			.settings { position: relative; }
+			.settings-panel {
+				position: absolute;
+				right: 0;
+				top: calc(100% + 6px);
+				z-index: 2;
+				width: 326px;
+				max-height: calc(100vh - 150px);
+				overflow-y: auto;
 				background: #fff;
+				border: 1px solid var(--line);
+				border-radius: 8px;
+				box-shadow: 0 8px 28px #22384e24;
 			}
-			button {
-				border: 1px solid #ccc;
-				background: #fff;
-				border-radius: 4px;
-				padding: 4px 10px;
-				cursor: pointer;
-			}
-			button.primary { background: #d40000; color: #fff; border-color: #d40000; }
-			button:disabled { opacity: 0.5; cursor: default; }
-			.status { margin-left: auto; font-size: 12px; color: #555; max-width: 460px; text-align: right; }
+			.settings-panel section, .details-body { display: grid; gap: 9px; padding: 12px 14px; }
+			.settings-panel section + section, .danger { border-top: 1px solid var(--line); }
+			.settings-panel .row { gap: 9px 16px; }
+			.settings-panel .checks { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+			#minFont { width: 60px; }
+			#titleVersion, #titleDate { flex: 1; min-width: 0; }
+			.danger { padding: 10px 14px; color: #9d392c; }
+			.danger button { border-color: #dbaaa4; }
+			.foot { border-top: 1px solid var(--line); padding-block: 6px; gap: 8px; font-size: 12px; }
+			.status { color: var(--muted); flex: 1 1 240px; overflow-wrap: anywhere; }
 			.status.err { color: #b00020; }
-			.status.warn { color: #8a5a00; }
+			.status.warn { color: #925400; }
+			.zoom { margin-left: auto; }
+			.zoom button { padding: 2px 8px; min-height: 26px; }
+			#zoomLevel { min-width: 42px; text-align: center; font-variant-numeric: tabular-nums; }
 			.main { flex: 1; display: flex; min-height: 0; }
 			.side {
-				width: 340px;
-				flex: 0 0 340px;
-				background: #fff;
-				border-right: 1px solid #ddd;
+				width: 316px;
+				flex: none;
+				border-right: 1px solid var(--line);
 				display: flex;
 				flex-direction: column;
-				min-height: 0;
 				overflow-y: auto;
-			}
-			.side > * { flex-shrink: 0; }
-			.progress {
-				padding: 8px 10px 0;
-				font-size: 13px;
-				font-weight: 700;
-			}
-			.progress.partial { color: #8a5a00; }
-			.progress.done { color: #0b7a32; }
-			.progress.none, .progress.open { color: #333; }
-			.filters { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 8px; }
-			.filters label { font-size: 12px; display: flex; align-items: center; gap: 4px; }
-			.filters input[type="search"] { flex: 1 1 120px; }
-			.list { flex: 0 0 auto; min-height: 140px; max-height: 30vh; overflow: auto; }
-			.group, .member {
-				display: grid;
-				grid-template-columns: 22px 1fr;
-				gap: 4px 6px;
-				padding: 6px 10px;
-				border-bottom: 1px solid #f0f0f0;
-				cursor: pointer;
 				font-size: 12px;
 			}
-			.member { padding-left: 22px; }
-			.group:hover, .member:hover { background: #fafafa; }
-			.group.on, .member.on { background: #fff4f4; }
-			.group .label, .member .ref { font-weight: 700; }
-			.group .meta, .member .meta { color: #666; }
-			.member .val { color: #d40000; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-			.editor { border-top: 1px solid #ddd; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
-			.editor textarea { width: 100%; min-height: 64px; resize: vertical; }
-			.editor .actions { display: flex; gap: 6px; }
+			.progress-row, .filters { padding: 12px 14px; }
+			.progress-row { display: grid; grid-template-columns: auto 1fr; gap: 7px; font-size: 13px; padding-bottom: 0; }
+			.progress { justify-self: end; color: var(--muted); font-variant-numeric: tabular-nums; }
+			.progress.partial, .progress.done { color: var(--accent); font-weight: 600; }
+			progress { grid-column: 1 / -1; appearance: none; height: 5px; width: 100%; border: none; border-radius: 4px; overflow: hidden; }
+			progress::-webkit-progress-bar { background: #e4edf2; }
+			progress::-webkit-progress-value { background: var(--accent); }
+			.filters { display: flex; flex-wrap: wrap; gap: 10px 14px; border-bottom: 1px solid var(--line); }
+			#search { width: 100%; font-size: 13px; }
+			#resultCount { margin-left: auto; color: var(--muted); }
+			.list { flex: 1 1 auto; min-height: 100px; overflow-y: auto; scrollbar-gutter: stable; }
+			.group, .member {
+				display: grid;
+				grid-template-columns: 16px minmax(0, 1fr);
+				align-items: center;
+				gap: 8px;
+				padding: 6px 12px 6px 14px;
+				border-bottom: 1px solid #e9eff4;
+				cursor: pointer;
+			}
+			.group { background: #f3f7fa; }
+			.group .label, .member .ref { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+			.meta { color: var(--muted); }
+			.member > div { display: flex; align-items: baseline; gap: 10px; }
+			.member .val { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+			.member[data-kind="R"] .val { color: #a43116; }
+			.member[data-kind="C"] .val { color: #0a509d; }
+			.member[data-kind="L"] .val { color: #6339a7; }
+			.member[data-kind="dnp"] .val { color: var(--muted); }
+			.member .meta { margin-left: auto; font-size: 11px; }
+			.member .meta:empty { display: none; }
+			.member .ref { min-width: 42px; }
+			.member.grouped { padding-left: 30px; }
+			.group:hover, .member:hover { background: #edf6fb; }
+			.group.on, .member.on { background: var(--tint); box-shadow: inset 3px 0 var(--accent); }
+			.side > details { border-top: 1px solid var(--line); flex: none; }
+			.side > details > summary { padding: 9px 14px; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+			.side > details[open] > summary { color: var(--accent); background: var(--tint); }
+			.details-body { padding-block: 10px; gap: 7px; }
+			.details-body p, .danger p { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+			.details-body .actions { gap: 5px; }
+			.details-body button { padding: 3px 7px; min-height: 27px; }
+			.details-body section { display: grid; gap: 6px; border-top: 1px solid var(--line); padding-top: 7px; }
+			#editorText, #batchText { min-height: 45px; }
+			#editor .row { justify-content: space-between; }
+			#editor input[type="number"] { width: 75px; }
+			#batch .row { gap: 8px 12px; }
 			.viewport {
 				flex: 1;
 				position: relative;
 				overflow: hidden;
-				background: #d9d9d9;
+				background: #e8eef3;
 				touch-action: none;
 				cursor: grab;
 				user-select: none;
@@ -104,15 +155,22 @@
 				top: 0;
 				transform-origin: 0 0;
 			}
-			.stage svg { display: block; background: #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.12); }
-			.stage.dimming [data-id] { opacity: 0.22; }
+			.stage svg { display: block; width: 100%; height: 100%; background: #fff; box-shadow: 0 2px 10px #1933491c; }
+			.stage.dimming [data-id] { opacity: .28; }
 			.stage.dimming [data-id].hot { opacity: 1; }
-			.hint { font-size: 12px; color: #777; padding: 0 8px 8px; line-height: 1.45; }
-			.empty { padding: 16px; color: #777; font-size: 13px; }
-			.batch, .nudge { border-top: 1px solid #eee; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
-			.batch p, .nudge p { margin: 0; font-size: 12px; line-height: 1.45; color: #333; }
-			.row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-			.nudge input[type="number"] { width: 72px; }
+			.stage .hot > rect { stroke: #047684; stroke-width: 2.5; }
+			.stage .selected > rect { stroke: #0062c7; stroke-width: 3; fill: #d9efff; }
+			.empty { padding: 14px; color: var(--muted); font-size: 13px; }
+			@media (max-width: 1000px) {
+				.toolbar { padding: 8px; gap: 6px; font-size: 12px; }
+				.side { width: 296px; }
+				.details-body { padding-inline: 9px; }
+			}
+			@media (max-width: 600px) {
+				.settings-panel { position: fixed; top: 90px; left: 8px; width: min(326px, 95vw); }
+				.main { position: relative; }
+				.side { position: absolute; inset: 0 auto 0 0; background: #fff; z-index: 1; }
+			}
 			#printRoot { display: none; }
 			@media print {
 				@page { size: A4 portrait; margin: 10mm; }
@@ -130,22 +188,23 @@
 					overflow: visible;
 				}
 				.sheet-page:last-child { break-after: auto; page-break-after: auto; }
-				.sheet-title { flex: 0 0 auto; font-size: 11pt; line-height: 1.35; margin: 0 0 4mm; color: #222; }
+				.sheet-title { flex: 0 0 28mm; font-size: 11pt; line-height: 1.35; color: #222; }
 				.sheet-drawing { flex: 1 1 auto; min-height: 0; }
 				.sheet-drawing svg { width: 100%; height: 100%; display: block; }
 			}
 		</style>
 	</head>
 	<body>
-		<div class="toolbar">
-			<label>面
+		<header class="toolbar">
+			<button id="sideToggle" type="button" aria-controls="partsPanel" aria-expanded="true" title="展开或收起元件列表"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="1" y="2" width="14" height="12" rx="2"/><path d="M6 2v12"/></svg>元件</button>
+			<label>板面
 				<select id="side">
 					<option value="top">顶层</option>
 					<option value="bottom">底层</option>
 					<option value="both">双面</option>
 				</select>
 			</label>
-			<label>文字
+			<label>取值
 				<select id="mode">
 					<option value="production">生产取值</option>
 					<option value="value">值 Value</option>
@@ -155,115 +214,162 @@
 					<option value="footprint">封装</option>
 				</select>
 			</label>
-			<label><input id="markDnp" type="checkbox" checked /> 不贴装打叉</label>
-			<label><input id="appendRating" type="checkbox" checked /> 附上耐压</label>
-			<label><input id="showNote" type="checkbox" checked /> 短备注</label>
-			<label><input id="showDesignator" type="checkbox" /> 角落位号</label>
-			<label>最小字号 <input id="minFont" type="number" min="8" max="18" value="11" style="width: 52px" /></label>
-			<button id="svgBtn" class="primary" type="button">导出 SVG</button>
-			<button id="pngBtn" type="button">导出 PNG</button>
-			<button id="resetBtn" type="button">清除全板修改</button>
-			<button id="retryBtn" type="button" hidden>重试</button>
-			<div class="status" id="status">正在加载预览脚本…</div>
-		</div>
-		<div class="toolbar">
-			<label title="关闭后底层按顶层同一方向查看。默认从背面看。"><input id="mirrorBottom" type="checkbox" checked /> 底层从背面看</label>
-			<label>旋转
-				<select id="rotation">
-					<option value="0">0°</option>
-					<option value="90">90°</option>
-					<option value="180">180°</option>
-					<option value="270">270°</option>
-				</select>
-			</label>
-			<label title="按位号字母前缀隐藏。TP 不隐藏 TPA，H 不隐藏 HDR。隐藏会改变图纸和导出，不改变贴片进度分母。"><input id="hideTp" type="checkbox" /> 隐藏 TP*</label>
-			<label title="按位号字母前缀隐藏。H1 会隐藏，HDR1 不会。"><input id="hideH" type="checkbox" /> 隐藏 H*</label>
-			<button id="fitBtn" type="button">适应窗口</button>
-			<button id="zoom100Btn" type="button">100%</button>
-			<button id="zoomInBtn" type="button">放大</button>
-			<button id="zoomOutBtn" type="button">缩小</button>
-			<button id="clearBtn" type="button">清除高亮</button>
-		</div>
-		<div class="toolbar">
-			<button id="reloadBtn" type="button">重新读取当前 PCB</button>
-			<label title="按图纸像素的 2 倍或 3 倍导出。预览缩放不改变这个倍数。">PNG
-				<select id="pngScale">
-					<option value="2" selected>2×</option>
-					<option value="3">3×</option>
-				</select>
-			</label>
-			<button id="printBtn" type="button" title="打开系统打印。PDF 请在对话框中选择「另存为 PDF」。">A4 打印 / PDF</button>
-			<label title="标题栏写入 SVG、PNG 和打印页。宿主没有可靠的板版本，版本可留空。"><input id="showTitle" type="checkbox" /> 标题栏</label>
-			<label>版本 <input id="titleVersion" type="text" maxlength="80" placeholder="无板版本，可留空" style="width: 128px" /></label>
-			<label>日期 <input id="titleDate" type="text" placeholder="留空则用今天" style="width: 112px" /></label>
-		</div>
-		<div class="main">
-			<aside class="side">
-				<div class="progress" id="progress">贴片进度尚未加载</div>
+			<label title="预览、SVG 和 PNG 按元件类别着色。A4 打印和 PDF 始终为黑白。"><input id="color" type="checkbox" /> 彩色</label>
+			<button id="simpleBtn" type="button" title="恢复黑白图、生产取值和 11 号最小字号，隐藏标题栏、TP、额定参数、备注和附加位号，不贴装打叉。保留手工修改。">一键简洁</button>
+			<details class="settings" id="settings">
+				<summary>图纸设置</summary>
+				<div class="settings-panel">
+					<section>
+						<div class="row">
+							<strong>元件标注</strong>
+							<label>最小字号 <input id="minFont" type="number" min="8" max="18" step="any" value="11" required /></label>
+						</div>
+						<div class="checks">
+							<label title="生产取值时附加额定电压、功率或电流中的第一项"><input id="appendRating" type="checkbox" /> 附额定参数</label>
+							<label title="仅用于生产取值"><input id="showNote" type="checkbox" /> 附短备注</label>
+							<label><input id="showDesignator" type="checkbox" /> 附加位号</label>
+							<label title="勾选时不贴装元件只画叉，取消后显示文字。此选项不改变贴片进度。"><input id="markDnp" type="checkbox" checked /> 不贴装打叉</label>
+							<label title="图纸和导出中隐藏 TP1 等测试点，保留 TPA 等其他前缀。"><input id="hideTp" type="checkbox" checked /> 隐藏 TP</label>
+							<label title="图纸和导出中隐藏 H1 等元件，保留 HDR 等其他前缀。"><input id="hideH" type="checkbox" /> 隐藏 H</label>
+						</div>
+					</section>
+					<section>
+						<div class="row">
+							<label>整板旋转
+								<select id="rotation">
+									<option value="0">0°</option>
+									<option value="90">90°</option>
+									<option value="180">180°</option>
+									<option value="270">270°</option>
+								</select>
+							</label>
+							<label title="取消勾选后底层按顶层方向查看"><input id="mirrorBottom" type="checkbox" checked /> 底层从背面看</label>
+						</div>
+					</section>
+					<section>
+						<label><input id="showTitle" type="checkbox" /> 显示图纸标题栏</label>
+						<label>版本 <input id="titleVersion" type="text" maxlength="80" placeholder="可留空" /></label>
+						<label>日期 <input id="titleDate" type="text" placeholder="YYYY-MM-DD，留空使用当天日期" /></label>
+					</section>
+					<details class="danger" id="resetConfirm">
+						<summary>清除全板修改…</summary>
+						<p>将清除这块板的文字、不贴装和布局修改，保留贴片进度。此操作无法撤销。</p>
+						<button id="resetBtn" type="button">确认清除全板修改</button>
+					</details>
+				</div>
+			</details>
+			<button id="reloadBtn" type="button" title="重新读取当前 PCB，保留已有元件的修改和进度">重读 PCB</button>
+			<div class="exports">
+				<button id="printBtn" type="button" title="每面一页，固定黑白。可在系统打印对话框中另存为 PDF。">A4 黑白打印 / PDF</button>
+				<button id="svgBtn" type="button">导出 SVG</button>
+				<div id="pngBin">
+					<select id="pngScale" aria-label="PNG 导出倍数" title="PNG 导出倍数与预览缩放无关">
+						<option value="2" selected>2×</option>
+						<option value="3">3×</option>
+					</select>
+					<button id="pngBtn" class="primary" type="button">导出 PNG</button>
+				</div>
+			</div>
+		</header>
+		<main class="main">
+			<aside class="side" id="partsPanel">
+				<div class="progress-row">
+					<strong>全板贴片进度</strong>
+					<span class="progress" id="progress">读取中…</span>
+					<progress id="progressMeter" value="0" aria-label="全板贴片进度"></progress>
+				</div>
 				<div class="filters">
-					<input id="search" type="search" placeholder="搜位号或值" />
-					<label title="只过滤左侧列表"><input id="filterMissing" type="checkbox" /> 缺值</label>
-					<label title="按实际不贴装过滤，与打叉显示无关"><input id="filterDnp" type="checkbox" /> 不贴装</label>
-					<label title="只过滤左侧列表"><input id="filterManual" type="checkbox" /> 改过</label>
+					<input id="search" type="search" placeholder="搜位号、元件值或型号，回车定位" aria-label="搜索元件" />
+					<label title="只过滤元件列表"><input id="filterMissing" type="checkbox" /> 缺值</label>
+					<label title="只过滤元件列表，与图中是否打叉无关"><input id="filterDnp" type="checkbox" /> 不贴装</label>
+					<label title="只过滤元件列表"><input id="filterManual" type="checkbox" /> 已改</label>
+					<span id="resultCount"></span>
 				</div>
 				<div class="list" id="list"></div>
-				<div class="batch" id="batch" hidden>
-					<p id="batchValueSummary">先点一个值组或一颗元件。</p>
-					<p id="batchFootprintSummary"></p>
-					<div class="row">
-						<label><input type="radio" name="batchScope" value="current-side" checked /> 当前面</label>
-						<label><input type="radio" name="batchScope" value="board" /> 全板</label>
-						<label title="不勾选时，被隐藏的 TP/H 不在这批里面。"><input id="batchHidden" type="checkbox" /> 包含隐藏器件</label>
-					</div>
-					<label><input id="batchChangeText" type="checkbox" /> 修改显示文字</label>
-					<textarea id="batchText" placeholder="仅勾选「修改显示文字」时写入；留空会清空文字" disabled></textarea>
-					<label><input id="batchChangeDnp" type="checkbox" /> 修改不贴装状态</label>
-					<label style="font-size: 12px;"><input id="batchDnp" type="checkbox" disabled /> 这批不贴装</label>
-					<div class="actions">
-						<button id="batchValueApply" type="button">按同值写回</button>
-						<button id="batchValueClear" type="button">恢复这批同值的文字和不贴装</button>
-					</div>
-					<div class="actions">
-						<button id="batchFootprintApply" type="button">按同封装写回</button>
-						<button id="batchFootprintClear" type="button">恢复这批同封装的文字和不贴装</button>
-					</div>
-				</div>
-				<div class="editor" id="editor" hidden>
-					<div id="editorTitle" style="font-size: 12px; font-weight: 700;"></div>
-					<textarea id="editorText"></textarea>
-					<label style="font-size: 12px;"><input id="editorDnp" type="checkbox" /> 这一颗不贴装</label>
-					<div class="nudge">
-						<p>标签微调。偏移单位是 mil，X 向右、Y 向上，记在镜像和整板旋转之前。方向按钮按当前看到的方向移动 20 mil，不随预览缩放变化。</p>
-						<label>旋转
-							<select id="labelRotation">
-								<option value="0">不旋转</option>
-								<option value="90">顺时针 90°</option>
-							</select>
-						</label>
+				<details id="editor" hidden>
+					<summary><span id="editorTitle"></span></summary>
+					<div class="details-body">
 						<div class="row">
+							<label><input id="editorDnp" type="checkbox" /> 这一颗不贴装</label>
+							<button id="locateBtn" type="button">放大定位</button>
+						</div>
+						<p id="crossHint" hidden>图中只画叉。关闭「不贴装打叉」可查看文字。</p>
+						<textarea id="editorText" rows="2" aria-label="单颗显示文字"></textarea>
+						<div class="row">
+							<label>方向
+								<select id="labelRotation">
+									<option value="auto">自动</option>
+									<option value="0">水平</option>
+									<option value="90">竖排</option>
+								</select>
+							</label>
+							<label>字号 <input id="labelFont" type="number" min="6" max="36" step="0.5" placeholder="自动" /></label>
+						</div>
+						<div class="row" title="按板坐标输入偏移，X 向右、Y 向上，位于镜像和旋转之前">
 							<label>X <input id="offsetX" type="number" step="1" /> mil</label>
 							<label>Y <input id="offsetY" type="number" step="1" /> mil</label>
 						</div>
-						<div class="row">
+						<div class="row" title="按当前视图方向移动 20 mil，立即应用这颗的修改">
+							微调
 							<button id="nudgeLeft" type="button">左 20</button>
 							<button id="nudgeRight" type="button">右 20</button>
 							<button id="nudgeUp" type="button">上 20</button>
 							<button id="nudgeDown" type="button">下 20</button>
 						</div>
-						<label>独立字号 <input id="labelFont" type="number" min="6" max="36" step="0.5" placeholder="自动" style="width: 72px" /></label>
+						<div class="actions">
+							<button id="savePart" class="primary" type="button">应用这颗</button>
+							<button id="clearLayout" type="button" title="保留文字和不贴装修改">恢复自动布局</button>
+							<button id="clearPart" type="button" title="恢复这颗的文字、不贴装和布局">重置这颗</button>
+						</div>
 					</div>
-					<div class="actions">
-						<button id="savePart" class="primary" type="button">写回这颗</button>
-						<button id="clearLayout" type="button">恢复自动布局</button>
-						<button id="clearPart" type="button">恢复这颗全部修改</button>
+				</details>
+				<details id="batch" hidden>
+					<summary id="batchTitle">批量编辑</summary>
+					<div class="details-body">
+						<div class="row">
+							<label><input type="radio" name="batchScope" value="current-side" checked /> 当前面</label>
+							<label><input type="radio" name="batchScope" value="board" /> 全板</label>
+							<label><input id="batchHidden" type="checkbox" /> 包含隐藏器件</label>
+						</div>
+						<label><input id="batchChangeText" type="checkbox" /> 修改显示文字</label>
+						<textarea id="batchText" rows="2" aria-label="批量显示文字" placeholder="勾选上方选项后生效，留空会清空文字" disabled></textarea>
+						<div class="row">
+							<label><input id="batchChangeDnp" type="checkbox" /> 修改不贴装状态</label>
+							<label><input id="batchDnp" type="checkbox" disabled /> 这批不贴装</label>
+						</div>
+						<section>
+							<p id="batchValueSummary"></p>
+							<div class="actions">
+								<button id="batchValueApply" class="primary" type="button">应用到同值</button>
+								<button id="batchValueClear" type="button">恢复文字和不贴装</button>
+							</div>
+						</section>
+						<section id="batchFootprint">
+							<p id="batchFootprintSummary"></p>
+							<div class="actions">
+								<button id="batchFootprintApply" class="primary" type="button">应用到同封装</button>
+								<button id="batchFootprintClear" type="button">恢复文字和不贴装</button>
+							</div>
+						</section>
 					</div>
-				</div>
-				<div class="hint">点值组或元件会高亮同值器件。批量只改按钮上写明的范围，不看左侧搜索和缺值/不贴/改过筛选。打叉显示不改变贴片进度；改实际不贴装会改变分母。进度、修改和视图选项按 PCB 或全局存在 sys_Storage。隐藏 TP/H 会改图纸和导出。</div>
+				</details>
 			</aside>
 			<div class="viewport" id="viewport">
 				<div class="stage" id="stage"><div class="empty">等待与扩展主线程握手…</div></div>
 			</div>
-		</div>
+		</main>
+		<footer class="foot">
+			<div class="status" id="status" role="status">正在加载预览脚本…</div>
+			<button id="retryBtn" type="button" hidden>重试</button>
+			<div class="zoom">
+				<button id="clearBtn" type="button">清除高亮</button>
+				<button id="fitBtn" type="button" title="双击图纸空白处也可适应窗口">适应窗口</button>
+				<button id="zoom100Btn" type="button">100%</button>
+				<button id="zoomOutBtn" type="button" aria-label="缩小">−</button>
+				<span id="zoomLevel"></span>
+				<button id="zoomInBtn" type="button" aria-label="放大">＋</button>
+			</div>
+		</footer>
 		<script>
 			(() => {
 				function showStartupError(message) {

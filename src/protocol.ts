@@ -12,7 +12,7 @@ type SessionRequest<T> = T & { sessionGeneration: number };
 export type ClientRequest
 	= | { op: 'handshake' }
 		| SessionRequest<{ op: 'setOptions'; options: Partial<RenderOptions> }>
-		| SessionRequest<{ op: 'setOverride'; id: string; text?: string; dnp?: boolean; labelRotation?: 0 | 90; offsetX?: number; offsetY?: number; fontSize?: number | null }>
+		| SessionRequest<{ op: 'setOverride'; id: string; text?: string; dnp?: boolean; labelRotation?: 0 | 90 | null; offsetX?: number; offsetY?: number; fontSize?: number | null }>
 		| SessionRequest<{ op: 'clearOverride'; id: string }>
 		| SessionRequest<{ op: 'clearLayout'; id: string }>
 		| SessionRequest<{ op: 'resetOverrides' }>
@@ -162,6 +162,8 @@ function parseOptionsPatch(value: unknown): Partial<RenderOptions> {
 			throw invalid('options.mode 非法');
 		next.mode = patch.mode;
 	}
+	if ('color' in patch)
+		next.color = requiredBoolean(patch.color, 'options.color');
 	if ('markDnp' in patch) {
 		if (typeof patch.markDnp !== 'boolean')
 			throw invalid('options.markDnp 必须是布尔值');
@@ -313,6 +315,8 @@ export function parseStoredPreferences(value: unknown): ViewPreferences | null {
 		return {
 			side: requiredPatch(patch.side, 'side'),
 			mode: requiredPatch(patch.mode, 'mode'),
+			// 旧版本未存储颜色选项，沿用新版默认黑白图。
+			color: patch.color ?? false,
 			markDnp: requiredPatch(patch.markDnp, 'markDnp'),
 			showDesignator: requiredPatch(patch.showDesignator, 'showDesignator'),
 			appendRating: requiredPatch(patch.appendRating, 'appendRating'),
@@ -355,6 +359,7 @@ export function preferencesFromOptions(options: RenderOptions): ViewPreferences 
 	return {
 		side: options.side,
 		mode: options.mode,
+		color: options.color,
 		markDnp: options.markDnp,
 		showDesignator: options.showDesignator,
 		appendRating: options.appendRating,
@@ -390,8 +395,8 @@ function parseSetOverride(message: Record<string, unknown>, sessionGeneration: n
 		next.dnp = message.dnp;
 	}
 	if ('labelRotation' in message) {
-		if (!isLabelTurn(message.labelRotation))
-			throw invalid('setOverride.labelRotation 必须是 0 或 90');
+		if (message.labelRotation !== null && !isLabelTurn(message.labelRotation))
+			throw invalid('setOverride.labelRotation 必须是 0、90 或 null');
 		next.labelRotation = message.labelRotation;
 	}
 	if ('offsetX' in message)

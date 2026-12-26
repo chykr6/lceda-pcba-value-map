@@ -43,8 +43,8 @@ export function normalizeOverride(override: PartOverride): PartOverride | null {
 		next.text = override.text;
 	if (typeof override.dnp === 'boolean')
 		next.dnp = override.dnp;
-	if (override.labelRotation === 90)
-		next.labelRotation = 90;
+	if (override.labelRotation !== undefined)
+		next.labelRotation = override.labelRotation;
 	if (typeof override.offsetX === 'number' && override.offsetX !== 0)
 		next.offsetX = override.offsetX;
 	if (typeof override.offsetY === 'number' && override.offsetY !== 0)

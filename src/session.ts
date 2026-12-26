@@ -217,7 +217,9 @@ export class ValueMapSession {
 			next.text = request.text;
 		if (request.dnp !== undefined)
 			next.dnp = request.dnp;
-		if (request.labelRotation !== undefined)
+		if (request.labelRotation === null)
+			delete next.labelRotation;
+		else if (request.labelRotation !== undefined)
 			next.labelRotation = request.labelRotation;
 		if (request.offsetX !== undefined)
 			next.offsetX = request.offsetX;

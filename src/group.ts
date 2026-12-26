@@ -1,10 +1,11 @@
-import { compareDesignator, refPrefix } from './filter';
-import { collectRatings, isGeneric, isLcsc, pick, RATING_FIELD_KEYS, VALUE_FIELD_KEYS } from './label';
+import type { ElectricalKind } from './label';
+import { compareDesignator } from './filter';
+import { electricalValue, isGeneric, isLcsc, pick, VALUE_FIELD_KEYS } from './label';
+
+export type { ElectricalKind } from './label';
 
 export type ProgressState = 'none' | 'open' | 'partial' | 'done';
-export type ElectricalKind = 'R' | 'C' | 'L';
 export type GroupKind = ElectricalKind | 'part' | 'missing';
-type ValueHint = ElectricalKind | 'auto';
 
 export interface GroupSource {
 	id: string;
@@ -60,14 +61,9 @@ const PLACEHOLDER = /^(?:dnp|dni|nc|n\/a|n\.a\.|不贴|不贴装|空贴|不焊|�
  */
 export function componentIdentity(source: GroupSource): GroupIdentity {
 	const value = pick(source.other, VALUE_FIELD_KEYS);
-	const hint = hintOf(source);
-	const ratings = collectRatings([
-		value,
-		source.name,
-		pick(source.other, RATING_FIELD_KEYS),
-	]);
-	const electrical = electricalOf(value, source.name, hint);
+	const electrical = electricalValue(source, value);
 	if (electrical) {
+		const { hint, ratings } = electrical;
 		const category = hint === 'auto' ? electrical.kind : hint;
 		const split = category !== electrical.kind;
 		const key = split
@@ -118,7 +114,7 @@ export function isManual(override: {
 		return false;
 	return typeof override.text === 'string'
 		|| typeof override.dnp === 'boolean'
-		|| override.labelRotation === 90
+		|| override.labelRotation !== undefined
 		|| (typeof override.offsetX === 'number' && override.offsetX !== 0)
 		|| (typeof override.offsetY === 'number' && override.offsetY !== 0)
 		|| typeof override.fontSize === 'number';
@@ -240,17 +236,6 @@ export function highlightTargets(
 	return parts.filter(part => part.groupKey === groupKey && part.onSheet).map(part => part.id);
 }
 
-function electricalOf(value: string, name: string, hint: ValueHint): { kind: ElectricalKind; si: number } | null {
-	if (hasRealValue(value))
-		return parseElectrical(value, hint);
-	return parseElectrical(name, hint);
-}
-
-function hasRealValue(value: string): boolean {
-	const text = value.trim();
-	return text.length > 0 && !PLACEHOLDER.test(text);
-}
-
 function specificText(candidates: string[]): string {
 	for (const candidate of candidates) {
 		const text = candidate.replace(/\s+/g, ' ').trim();
@@ -259,117 +244,6 @@ function specificText(candidates: string[]): string {
 		return text;
 	}
 	return '';
-}
-
-function hintOf(source: GroupSource): ValueHint {
-	const prefix = refPrefix(source.designator);
-	if (prefix === 'R' || prefix === 'RN' || prefix === 'VR' || prefix === 'RT')
-		return 'R';
-	if (prefix === 'C' || prefix === 'CN')
-		return 'C';
-	if (prefix === 'L' || prefix === 'FB')
-		return 'L';
-	const name = source.name.toLowerCase();
-	if (name.includes('电阻') || name.includes('resistor'))
-		return 'R';
-	if (name.includes('电容') || name.includes('capacitor'))
-		return 'C';
-	if (name.includes('电感') || name.includes('inductor') || name.includes('磁珠') || name.includes('ferrite'))
-		return 'L';
-	return 'auto';
-}
-
-function parseElectrical(raw: string, hint: ValueHint): { kind: ElectricalKind; si: number } | null {
-	const text = stripDecorations(raw);
-	if (!text)
-		return null;
-	const parsed = parseBody(text, hint);
-	if (!parsed || !Number.isFinite(parsed.si) || parsed.si < 0)
-		return null;
-	return parsed;
-}
-
-function stripDecorations(raw: string): string {
-	let text = raw.trim().replace(/μ/g, 'u').replace(/µ/g, 'u');
-	text = text.replace(/±\s*\d+(?:\.\d+)?\s*%/g, ' ');
-	text = text.replace(/(\d+(?:\.\d+)?)\s*V(?![a-z])/gi, ' ');
-	text = text.replace(/(\d+(?:\.\d+)?|\d+\/\d+)\s*W(?![a-z])/gi, ' ');
-	text = text.replace(/(\d+(?:\.\d+)?)\s*A(?![a-z])/gi, ' ');
-	text = text.replace(/欧姆/g, 'Ω').replace(/欧/g, 'Ω').replace(/ohms?/gi, 'Ω');
-	text = text.replace(/,/g, '');
-	text = text.replace(/\s+/g, '');
-	return text;
-}
-
-function parseBody(text: string, hint: ValueHint): { kind: ElectricalKind; si: number } | null {
-	const explicit = /^(\d+(?:\.\d+)?)([pnuUmMkKrR])?([ΩFH])$/.exec(text);
-	if (explicit) {
-		const kind: ElectricalKind = explicit[3] === 'Ω' ? 'R' : explicit[3] === 'F' ? 'C' : 'L';
-		const factor = scaleOf(explicit[2] ?? '', kind);
-		if (factor == null)
-			return null;
-		return { kind, si: Number(explicit[1]) * factor };
-	}
-	const infix = /^(\d+)([pnuUmMkKrR])(\d+)$/.exec(text);
-	if (infix) {
-		const kind = implicitKind(infix[2] ?? '', hint);
-		if (!kind)
-			return null;
-		const factor = scaleOf(infix[2] ?? '', kind);
-		if (factor == null)
-			return null;
-		return { kind, si: Number(`${infix[1]}.${infix[3]}`) * factor };
-	}
-	const short = /^(\d+(?:\.\d+)?)([pnuUmMkKrR])$/.exec(text);
-	if (short) {
-		const kind = implicitKind(short[2] ?? '', hint);
-		if (!kind)
-			return null;
-		const factor = scaleOf(short[2] ?? '', kind);
-		if (factor == null)
-			return null;
-		return { kind, si: Number(short[1]) * factor };
-	}
-	return null;
-}
-
-function implicitKind(mark: string, hint: ValueHint): ElectricalKind | null {
-	if (mark === 'R' || mark === 'r')
-		return 'R';
-	if (mark === 'k' || mark === 'K' || mark === 'M')
-		return hint === 'C' || hint === 'L' ? null : 'R';
-	if (mark === 'm') {
-		if (hint === 'L')
-			return 'L';
-		if (hint === 'C')
-			return 'C';
-		return 'R';
-	}
-	if (hint === 'L')
-		return 'L';
-	if (hint === 'R')
-		return 'R';
-	return 'C';
-}
-
-function scaleOf(mark: string, kind: ElectricalKind): number | null {
-	if (!mark)
-		return 1;
-	if (mark === 'p' || mark === 'P')
-		return 1e-12;
-	if (mark === 'n' || mark === 'N')
-		return 1e-9;
-	if (mark === 'u' || mark === 'U')
-		return 1e-6;
-	if (mark === 'm')
-		return 1e-3;
-	if (mark === 'k' || mark === 'K')
-		return 1e3;
-	if (mark === 'M')
-		return 1e6;
-	if (mark === 'R' || mark === 'r')
-		return kind === 'R' ? 1 : null;
-	return null;
 }
 
 export function canonSi(value: number): string {

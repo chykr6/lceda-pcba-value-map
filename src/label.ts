@@ -1,4 +1,5 @@
 import type { LabelMode } from './model';
+import { refPrefix } from './filter';
 
 export interface LabelSource {
 	designator: string;
@@ -30,26 +31,181 @@ function stripZeros(value: string): string {
 	return text;
 }
 
-/** 把库里的阻容感写法收成装配图上常用的短写法：10kΩ → 10K，0Ω → 0R。 */
+export type ElectricalKind = 'R' | 'C' | 'L';
+type ValueHint = ElectricalKind | 'auto';
+type ElectricalSource = Pick<LabelSource, 'designator' | 'name' | 'other'>;
+
+const PARAMETER_KEYS = {
+	R: ['阻值', '电阻值', 'Resistance'],
+	C: ['容值', '电容值', 'Capacitance'],
+	L: ['感值', '电感量', 'Inductance'],
+};
+
+export const VALUE_FIELD_KEYS = ['Value', '值', 'VAL'] as const;
+export const RATING_FIELD_KEYS = [
+	'耐压',
+	'额定电压',
+	'电压',
+	'Voltage Rating',
+	'Voltage-Supply(Max)',
+	'Overload Voltage (Max)',
+	'Voltage',
+	'额定功率',
+	'功率',
+	'Power(Watts)',
+	'Power',
+	'额定电流',
+	'电流',
+	'Current Rating',
+	'Current',
+	'规格',
+	'Rating',
+	'Description',
+	'描述',
+] as const;
+
+function fieldValues(other: Record<string, string>, keys: readonly string[]): string[] {
+	const fields = new Map(Object.entries(other).map(([key, value]) => [key.toLowerCase(), value.trim()]));
+	const matches: string[] = [];
+	for (const key of keys) {
+		const value = fields.get(key.toLowerCase());
+		if (value)
+			matches.push(value);
+	}
+	return matches;
+}
+
+export function pick(other: Record<string, string>, keys: readonly string[]): string {
+	return fieldValues(other, keys)[0] ?? '';
+}
+
+const RATING = /(\d+\/\d+|\d+(?:\.\d+)?)\s*([munµk]?)([VWA])(?![a-z\d])/gi;
+
+/** 同一种额定参数按来源优先级取一次，容差不参与分组。 */
+export function collectRatings(chunks: string[]): string[] {
+	const found = new Map<string, string>();
+	for (const chunk of chunks) {
+		for (const [, amount, prefix, unit] of chunk.matchAll(RATING)) {
+			const key = unit.toUpperCase();
+			if (!found.has(key))
+				found.set(key, stripZeros(amount) + prefix.replace(/[µμ]/g, 'u') + key);
+		}
+	}
+	return ['V', 'W', 'A'].filter(key => found.has(key)).map(key => found.get(key)!);
+}
+
+function hintOf(source: ElectricalSource): ValueHint {
+	const prefix = refPrefix(source.designator);
+	if (prefix === 'R' || prefix === 'RN' || prefix === 'VR' || prefix === 'RT')
+		return 'R';
+	if (prefix === 'C' || prefix === 'CN')
+		return 'C';
+	if (prefix === 'L' || prefix === 'FB')
+		return 'L';
+	const name = source.name.toLowerCase();
+	if (name.includes('电阻') || name.includes('resistor'))
+		return 'R';
+	if (name.includes('电容') || name.includes('capacitor'))
+		return 'C';
+	if (name.includes('电感') || name.includes('inductor') || name.includes('磁珠') || name.includes('ferrite'))
+		return 'L';
+	return 'auto';
+}
+
+/**
+ * 只在移除容差和额定参数后整段匹配。不能把型号 GD32F305RBT6 中的 32F
+ * 或裸数字当成元件值。SI 数值用于分组，图纸保留原单位以便与 BOM 核对。
+ */
+function parseElectrical(raw: string, hint: ValueHint) {
+	const token = raw
+		.replace(/[μµ]/g, 'u')
+		.replace(/欧姆?|ohms?/gi, 'Ω')
+		.replace(/(?:±|\+\/-)?\s*\d+(?:\.\d+)?\s*%/g, ' ')
+		.replace(RATING, ' ')
+		.replace(/^[\s,，;/]+|[\s,，;/]+$/g, '')
+		.replace(/\s+/g, '');
+
+	// 4K7、3u3 等中置小数点写法。无阻容感上下文时，2n7002 这类型号不能按容值解释。
+	const infix = hint === 'auto' ? /^(\d+)([mMkKrR])(\d+)(Ω?)$/ : /^(\d+)([pnuUmMkKrR])(\d+)([ΩFfHh]?)$/;
+	const decimal = token.replace(infix, '$1.$3$2$4').replace(/[NPU](?=[FfHh]$)/, mark => mark.toLowerCase());
+	const match = /^(\d+(?:\.\d+)?)([pnuUmMkKrR]?)([ΩFfHh]?)$/.exec(decimal);
+	if (!match)
+		return null;
+	const [, amount, mark, suffix] = match;
+	const unit = suffix.toUpperCase();
+	if (!unit && !mark)
+		return null;
+	const kind = unit === 'Ω' ? 'R' : unit === 'F' ? 'C' : unit === 'H' ? 'L' : implicitKind(mark, hint);
+	if (!kind)
+		return null;
+	const factor = scaleOf(mark, kind);
+	if (factor == null)
+		return null;
+	const si = Number(amount) * factor;
+	if (!Number.isFinite(si))
+		return null;
+	const text = kind === 'R'
+		? formatOhm(amount, mark)
+		: stripZeros(amount) + mark.replace('U', 'u') + (kind === 'C' ? 'F' : 'H');
+	return { kind, si, text };
+}
+
+function implicitKind(mark: string, hint: ValueHint): ElectricalKind | null {
+	if (mark === 'R' || mark === 'r')
+		return 'R';
+	if (mark === 'k' || mark === 'K' || mark === 'M')
+		return hint === 'C' || hint === 'L' ? null : 'R';
+	if (mark === 'm') {
+		if (hint === 'L')
+			return 'L';
+		if (hint === 'C')
+			return 'C';
+		return 'R';
+	}
+	if (hint === 'L')
+		return 'L';
+	if (hint === 'R')
+		return 'R';
+	return 'C';
+}
+
+function scaleOf(mark: string, kind: ElectricalKind): number | null {
+	if (!mark)
+		return 1;
+	if (mark === 'p' || mark === 'P')
+		return 1e-12;
+	if (mark === 'n' || mark === 'N')
+		return 1e-9;
+	if (mark === 'u' || mark === 'U')
+		return 1e-6;
+	if (mark === 'm')
+		return 1e-3;
+	if (mark === 'k' || mark === 'K')
+		return 1e3;
+	if (mark === 'M')
+		return 1e6;
+	if (mark === 'R' || mark === 'r')
+		return kind === 'R' ? 1 : null;
+	return null;
+}
+
+/** 图纸标签和同值批量操作共用取值规则。是否显示额定参数不影响分组。 */
+export function electricalValue(source: ElectricalSource, value: string) {
+	const hint = hintOf(source);
+	const parameter = hint === 'auto' ? '' : pick(source.other, PARAMETER_KEYS[hint]);
+	const parsed = parseElectrical(value, hint) ?? parseElectrical(parameter, hint) ?? parseElectrical(source.name, hint);
+	if (!parsed)
+		return null;
+	const ratings = collectRatings([value, parameter, source.name, ...fieldValues(source.other, RATING_FIELD_KEYS)]);
+	return { ...parsed, hint, ratings };
+}
+
 export function compactElectrical(raw: string): string {
-	let text = raw.trim().replace(/±\s*\d+(?:\.\d+)?\s*%/g, '').replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
-	text = text.replace(/μ/g, 'u').replace(/µ/g, 'u');
+	return parseElectrical(raw, 'auto')?.text ?? raw.trim();
+}
 
-	const ohm = text.match(/^(\d+(?:\.\d+)?)\s*(?:([pnumk])\s*)?(?:Ω|ohm|欧)$/i);
-	if (ohm)
-		return formatOhm(ohm[1], ohm[2] || '');
-
-	const euro = text.match(/^(\d+)([kmr])(\d+)$/i);
-	if (euro)
-		return formatOhm(`${euro[1]}.${euro[3]}`, euro[2]);
-
-	const short = text.match(/^(\d+(?:\.\d+)?)([kmr])$/i);
-	if (short)
-		return formatOhm(short[1], short[2]);
-
-	text = text.replace(/(\d+(?:\.\d+)?)([pnum])?F/gi, (_, n: string, unit = '') => `${stripZeros(n)}${unit.toLowerCase()}F`);
-	text = text.replace(/(\d+(?:\.\d+)?)([pnum])?H/gi, (_, n: string, unit = '') => `${stripZeros(n)}${unit.toLowerCase()}H`);
-	return text.trim();
+export function isElectrical(value: string): boolean {
+	return parseElectrical(value, 'auto') !== null;
 }
 
 function formatOhm(numberText: string, unit: string): string {
@@ -71,51 +227,6 @@ function formatOhm(numberText: string, unit: string): string {
 	return `${n}${mark}Ω`;
 }
 
-export function isElectrical(value: string): boolean {
-	const text = value.replace(/±\s*\d+(?:\.\d+)?\s*%/g, '').replace(/[\s,]/g, '');
-	if (!/\d/.test(text))
-		return false;
-	// 整段就是阻容感。单位必填，避免把 GD32F305RBT6 里的 “32F”，或单独的数字，认成阻容。
-	return /^\d+(?:\.\d+)?(?:[pnumkKM]|[kKmMrR]\d+)(?:Ω|ohm|欧)?$/.test(text)
-		|| /^\d+(?:\.\d+)?(?:[Ω欧rR]|ohm)$/.test(text)
-		|| /^\d+(?:\.\d+)?[pnuµμm]?[FfHh](?:\d+(?:\.\d+)?V)?$/.test(text);
-}
-
-export const VALUE_FIELD_KEYS = ['Value', '值', 'value', 'VAL'] as const;
-export const RATING_FIELD_KEYS = ['耐压', '电压', 'Voltage', '规格', 'Rating', 'Description', '描述'] as const;
-
-export function pick(other: Record<string, string>, keys: readonly string[]): string {
-	const map = new Map<string, string>();
-	for (const [key, value] of Object.entries(other))
-		map.set(key.toLowerCase(), value.trim());
-	for (const key of keys) {
-		const value = map.get(key.toLowerCase());
-		if (value)
-			return value;
-	}
-	return '';
-}
-
-function findRating(chunks: string[]): string {
-	return collectRatings(chunks)[0] ?? '';
-}
-
-/** 识别电压、功率、电流。容差不算额定参数，避免 ±1% 把同值电阻拆开。 */
-export function collectRatings(chunks: string[]): string[] {
-	const blob = chunks.filter(Boolean).join(' ');
-	const out: string[] = [];
-	const voltage = blob.match(/(\d+(?:\.\d+)?)\s*V(?![a-z])/i);
-	if (voltage?.[1])
-		out.push(`${stripZeros(voltage[1])}V`);
-	const watt = blob.match(/(\d+(?:\.\d+)?|\d+\/\d+)\s*W(?![a-z])/i);
-	if (watt?.[1])
-		out.push(watt[1].includes('/') ? `${watt[1]}W` : `${stripZeros(watt[1])}W`);
-	const amp = blob.match(/(\d+(?:\.\d+)?)\s*A(?![a-z])/i);
-	if (amp?.[1])
-		out.push(`${stripZeros(amp[1])}A`);
-	return out;
-}
-
 function specific(candidates: string[]): string {
 	for (const candidate of candidates) {
 		const text = candidate.trim();
@@ -126,10 +237,23 @@ function specific(candidates: string[]): string {
 	return '';
 }
 
-function electricalText(value: string): string {
-	if (!value || !isElectrical(value))
-		return '';
-	return compactElectrical(value);
+const DNP_VALUE = /^(?:dnp|dni|nc|n\/a|nc\/dnp|不贴|不贴装|空贴|不焊)$/i;
+
+function productionText(source: LabelSource, value: string, appendRating: boolean): string {
+	const electrical = electricalValue(source, value);
+	if (electrical) {
+		const rating = electrical.ratings[0];
+		return appendRating && rating ? `${electrical.text} ${rating}` : electrical.text;
+	}
+	const prefix = refPrefix(source.designator);
+	if (prefix === 'TP')
+		return source.designator;
+	const marking = pick(source.other, ['Marking']);
+	if (hintOf(source) === 'auto' && marking && !DNP_VALUE.test(marking) && !/^(?:-+|=\{.+\})$/.test(marking))
+		return marking;
+	if ((prefix === 'X' || prefix === 'Y') && /^\d+(?:\.\d+)?\s*[kmg]?hz$/i.test(value))
+		return value;
+	return specific([source.mpn, source.name, value, source.footprint]);
 }
 
 export function buildLabel(source: LabelSource, mode: LabelMode, appendRating: boolean, showNote: boolean): { text: string; missing: boolean } {
@@ -137,25 +261,10 @@ export function buildLabel(source: LabelSource, mode: LabelMode, appendRating: b
 	let primary = '';
 
 	if (mode === 'production') {
-		const electrical = electricalText(value) || electricalText(source.name);
-		if (electrical) {
-			primary = electrical;
-			if (appendRating) {
-				const rating = findRating([
-					value,
-					source.name,
-					pick(source.other, RATING_FIELD_KEYS),
-				]);
-				if (rating && !primary.includes(rating))
-					primary = `${primary} ${rating}`;
-			}
-		}
-		else {
-			primary = specific([source.mpn, source.name, value, source.footprint]);
-		}
+		primary = productionText(source, value, appendRating);
 	}
 	else if (mode === 'value') {
-		primary = electricalText(value) || value || specific([source.name, source.mpn, source.footprint]);
+		primary = collectRatings([value]).length ? value : compactElectrical(value) || specific([source.name, source.mpn, source.footprint]);
 	}
 	else if (mode === 'name') {
 		primary = source.name || specific([value, source.mpn, source.footprint]);
@@ -184,20 +293,23 @@ export function buildLabel(source: LabelSource, mode: LabelMode, appendRating: b
 	return { text: primary, missing };
 }
 
-const DNP_VALUE = /^(?:dnp|dni|nc|n\/a|不贴|不贴装|空贴|不焊)$/i;
-const DNP_KEY = /dnp|dni|fitted|populate|install|贴装|安装|装配/i;
-const DNP_FALSE = new Set(['0', 'false', 'no', 'n', '否', '不', '不贴', '不贴装', '空贴', 'dnp', 'dni', 'nc', 'n/a']);
+const DNP_KEY = /^(?:dnp|dni|do not (?:populate|install|fit)|不贴装?)$/i;
+const FITTED_KEY = /^(?:fitted|populated?|installed|install|(?:是否)?(?:贴装|安装|装配))$/i;
+const DNP_TRUE = /^(?:1|true|yes|[y是])$/i;
+const FITTED_FALSE = /^(?:0|false|no|[n否不])$/i;
 
 export function detectDnp(addIntoBom: boolean, name: string, other: Record<string, string>): boolean {
-	if (!addIntoBom)
+	if (!addIntoBom || DNP_VALUE.test(name.trim()))
 		return true;
-	if (DNP_VALUE.test(name.trim()))
-		return true;
-	for (const [key, value] of Object.entries(other)) {
+	for (const [field, value] of Object.entries(other)) {
+		const key = field.trim();
 		const text = value.trim();
-		if (DNP_VALUE.test(text))
+		if (DNP_KEY.test(key) && DNP_TRUE.test(text))
 			return true;
-		if (DNP_KEY.test(key) && DNP_FALSE.has(text.toLowerCase()))
+		if (FITTED_KEY.test(key) && FITTED_FALSE.test(text))
+			return true;
+		// N/A 和 NC 常出现在无关的规格、引脚等属性里，仅在装配/值字段中代表不贴。
+		if (DNP_VALUE.test(text) && (!/^(?:nc|n\/a)$/i.test(text) || FITTED_KEY.test(key) || /^(?:value|值|val|marking)$/i.test(key)))
 			return true;
 	}
 	return false;

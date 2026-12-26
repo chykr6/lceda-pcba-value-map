@@ -214,6 +214,7 @@ assert.deepEqual(preferBody({ minX: 200, minY: 200, maxX: 260, maxY: 240 }, { mi
 		side: 'bottom' as const,
 		mode: 'value' as const,
 		markDnp: true,
+		color: false,
 		showDesignator: false,
 		appendRating: false,
 		showNote: false,

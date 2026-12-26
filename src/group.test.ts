@@ -6,6 +6,7 @@ import {
 	componentIdentity,
 	groupCheckVisual,
 	highlightTargets,
+	isManual,
 	placementProgress,
 	progressLabel,
 } from './group';
@@ -23,6 +24,24 @@ function src(partial: Partial<GroupSource> & Pick<GroupSource, 'id'>): GroupSour
 
 function keyOf(partial: Partial<GroupSource> & Pick<GroupSource, 'id'>): string {
 	return componentIdentity(src(partial)).key;
+}
+
+assert.equal(isManual({}), false);
+assert.equal(isManual({ labelRotation: 0 }), true);
+assert.equal(isManual({ labelRotation: 90 }), true);
+
+/** 图上同为 0R 或 100nF，已识别的额定规格仍限制批量操作范围。 */
+{
+	const a = componentIdentity(src({ id: 'a', other: { 'Value': '0Ω', 'Voltage-Supply(Max)': '75V', 'Power(Watts)': '100mW' } }));
+	const b = componentIdentity(src({ id: 'b', other: { Value: '0R 75V 100mW' } }));
+	const c = componentIdentity(src({ id: 'c', other: { 阻值: '0Ω', 电压: '75V', 功率: '62.5mW' } }));
+	assert.equal(a.label, '0R 75V 100mW');
+	assert.equal(a.key, b.key);
+	assert.notEqual(a.key, c.key);
+	const x = keyOf({ id: 'x', designator: 'C1', other: { 'Value': '100nF', 'Voltage Rating': '50V' } });
+	const y = keyOf({ id: 'y', designator: 'C2', other: { Capacitance: '100nF / 25V' } });
+	assert.notEqual(x, y);
+	assert.equal(x, keyOf({ id: 'z', designator: 'C3', other: { Value: '0.1μF / 50V' } }));
 }
 
 /** 阻容写法不同、容差不同，规范化后仍是同一组。 */

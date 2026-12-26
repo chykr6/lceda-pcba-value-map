@@ -427,7 +427,10 @@ function sessionOf(store: OverrideStore, legacy: LegacyLocalStore | null = null,
 		other: {},
 	});
 	await session.openBoard(withTp);
+	assert.doesNotMatch(session.getView()!.svg, /data-id="tp1"/);
+	await session.handleRaw(bound(1, { op: 'setOptions', options: { hiddenPrefixes: [] } }));
 	const plain = session.getView()?.svg ?? '';
+	assert.match(plain, /data-id="tp1"/);
 	const changed = await session.handleRaw(bound(1, {
 		op: 'setOptions',
 		options: { rotation: 90, hiddenPrefixes: ['TP'] },
@@ -484,9 +487,27 @@ function b64(bytes: Uint8Array): string {
 	if (cleared.ok) {
 		assert.match(cleared.view.svg, /HELLO/);
 		assert.equal(cleared.view.parts.find(part => part.id === 'r1')?.offsetX, 0);
-		assert.equal(cleared.view.parts.find(part => part.id === 'r1')?.labelRotation, 0);
+		assert.equal(cleared.view.parts.find(part => part.id === 'r1')?.labelRotation, null);
 		assert.equal(cleared.view.parts.find(part => part.id === 'r1')?.manual, true);
 	}
+}
+
+/** 固定水平和恢复自动各自独立于文字、额定参数和贴装状态。 */
+{
+	const store = new MemoryStore();
+	const session = sessionOf(store);
+	await session.openBoard(demoBoard());
+	const horizontal = await session.handleRaw(bound(1, { op: 'setOverride', id: 'r1', labelRotation: 0 }));
+	assert.equal(horizontal.ok, true);
+	assert.deepEqual(store.get(overrideStorageKey('board-a')), { r1: { labelRotation: 0 } });
+	await session.openBoard(demoBoard());
+	const part = session.getView()!.parts.find(item => item.id === 'r1')!;
+	assert.equal(part.manual, true);
+	assert.equal(part.labelRotation, 0);
+	const reset = await session.handleRaw(bound(2, { op: 'setOverride', id: 'r1', labelRotation: null }));
+	assert.equal(reset.ok, true);
+	assert.deepEqual(store.get(overrideStorageKey('board-a')), {});
+	assert.equal(session.getView()!.parts.find(item => item.id === 'r1')?.manual, false);
 }
 
 /** 同值批量不按手工文字重分组；同封装只认 UUID；改 DNP 改分母但保留已贴。 */

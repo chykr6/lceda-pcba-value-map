@@ -32,6 +32,7 @@ function options(patch: Partial<RenderOptions> = {}): RenderOptions {
 		side: 'top',
 		mode: 'value',
 		markDnp: true,
+		color: false,
 		showDesignator: false,
 		appendRating: true,
 		showNote: false,

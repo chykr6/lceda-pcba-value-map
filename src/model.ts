@@ -1,4 +1,4 @@
-import type { PlacementProgress, ValueGroup } from './group';
+import type { GroupKind, PlacementProgress, ValueGroup } from './group';
 
 export interface BBox {
 	minX: number;
@@ -58,6 +58,8 @@ export type LabelMode = 'production' | 'value' | 'name' | 'mpn' | 'supplier' | '
 export interface ViewPreferences {
 	side: Side;
 	mode: LabelMode;
+	/** 预览与 SVG、PNG 导出使用彩色。A4 打印始终黑白。 */
+	color: boolean;
 	markDnp: boolean;
 	showDesignator: boolean;
 	appendRating: boolean;
@@ -87,7 +89,7 @@ export interface BoardMeta {
 export interface PartOverride {
 	text?: string;
 	dnp?: boolean;
-	/** 单颗标签顺时针转 90°。0 或缺省表示不转。 */
+	/** 缺省自动排版。0 固定水平，90 固定顺时针竖排。 */
 	labelRotation?: LabelTurn;
 	/**
 	 * 板坐标偏移，单位 mil。X 向右、Y 向上。
@@ -108,6 +110,7 @@ export interface PartView {
 	layer: number;
 	/** 没有稳定元件值。不随文字模式或手工改字变化。 */
 	missing: boolean;
+	kind: GroupKind;
 	groupKey: string;
 	groupLabel: string;
 	batchable: boolean;
@@ -120,7 +123,7 @@ export interface PartView {
 	footprintKey: string;
 	footprintLabel: string;
 	footprintBatchable: boolean;
-	labelRotation: LabelTurn;
+	labelRotation: LabelTurn | null;
 	/** 板坐标偏移，单位 mil，位于镜像和旋转之前。没有微调时为 0。 */
 	offsetX: number;
 	offsetY: number;
@@ -138,7 +141,7 @@ export interface ViewSummary {
 export interface SheetPage {
 	side: 'top' | 'bottom';
 	sideLabel: string;
-	/** 这一面的图纸原文。打印按页使用，不含预览高亮。 */
+	/** 这一面的黑白打印图纸，不含预览高亮。 */
 	svg: string;
 	width: number;
 	height: number;

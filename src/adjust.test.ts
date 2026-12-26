@@ -18,6 +18,7 @@ function options(patch: Partial<RenderOptions> = {}): RenderOptions {
 		side: 'top',
 		mode: 'value',
 		markDnp: true,
+		color: false,
 		showDesignator: false,
 		appendRating: false,
 		showNote: false,
@@ -292,15 +293,17 @@ for (const pose of poses) {
 	assert.throws(() => readPngSize(Uint8Array.of(1, 2, 3)), /PNG/);
 }
 
-/** 页面必须包含板外标签；原板到标签的相对位移仍按 mil 换算。 */
+/** 内部绘图区必须包含板外标签。输出保持 A4，原板到标签的相对位移仍按 mil 换算。 */
 {
 	const sample = board([component({ id: 'r1', designator: 'R1', x: 100, y: 100 })]);
 	const plain = renderSheet(sample, options(), {});
 	for (const offset of [{ x: 500, y: 0 }, { x: -500, y: 0 }, { x: 0, y: 500 }, { x: 0, y: -500 }]) {
 		for (const labelRotation of [0, 90] as const) {
 			const moved = renderSheet(sample, options(), { r1: { text: 'WWWW', offsetX: offset.x, offsetY: offset.y, labelRotation, fontSize: 36 } });
-			assert.ok(moved.width > plain.width || moved.height > plain.height);
+			assert.equal(moved.width, plain.width);
+			assert.equal(moved.height, plain.height);
 			const page = moved.pages[0]!;
+			assert.ok(page.width > plain.pages[0]!.width || page.height > plain.pages[0]!.height);
 			const label = labelPoint(page.svg, 'r1');
 			const halfW = labelRotation === 90 ? 36 * 1.16 / 2 : 4 * 36 / 2;
 			const halfH = labelRotation === 90 ? 4 * 36 / 2 : 36 * 1.16 / 2;
